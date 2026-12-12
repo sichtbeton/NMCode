@@ -21,8 +21,8 @@ You need **Chrome 89 or newer**. Safari does not work.
 
 ## 1. Download the file (on the Mac)
 
-On github.com, open this repository → **Releases** → newest build →
-download **`nmsve-factory-merged-….bin`** (the FACTORY file, not the "ota" file).
+On github.com, open this repository → **Releases** → newest version →
+download **`noise-<number>-factory-usb-only.bin`** (not the "ota-update" file).
 
 ## 2. Wire it up (controller switched off)
 
@@ -47,7 +47,7 @@ Plug the adapter into the Mac **while BOOT is connected to GND**.
 1. Chrome → https://espressif.github.io/esptool-js/
 2. Baudrate: **115200** → **Connect** → choose the port → **Connect**.
    The page shows "Chip is ESP32…".
-3. **Flash Address: `0x0`**, choose the **`nmsve-factory-merged-….bin`** file.
+3. **Flash Address: `0x0`**, choose the **`noise-<number>-factory-usb-only.bin`** file.
 4. Click **Program** and wait until it says it is done (a few minutes).
 
 If connecting fails: check that TX/RX are crossed, BOOT is on GND, then unplug and plug the adapter in again.

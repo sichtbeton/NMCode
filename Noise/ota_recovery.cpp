@@ -5,7 +5,7 @@
  * The cloud build checks this file's fingerprint (.github/ota_recovery.sha256) and refuses
  * to build if it changed. If update mode breaks, only a computer can fix the controller.
  *
- * This file works on its own. Noise_14.ino does not call anything in here.
+ * This file works on its own. Noise.ino does not call anything in here.
  *
  * WHAT IT DOES
  *  - UPDATE MODE: hold Pad 1 + Pad 4 for 2 seconds while switching on.
@@ -37,12 +37,12 @@
 #define NMSVE_BUILD "local-build"
 #endif
 
-// --- Pins (same as Noise_14.ino) ---
+// --- Pins (same as Noise.ino) ---
 static const uint8_t PIN_PAD1  = 16;  // Pad 1 (index 0)
 static const uint8_t PIN_PAD4  = 21;  // Pad 4 (index 3)
 static const uint8_t LED_BLUE  = 14;
 static const uint8_t LED_GREEN = 4;
-static const uint8_t LED_RED   = 2;   // not used by Noise_14.ino
+static const uint8_t LED_RED   = 2;   // not used by Noise.ino
 
 // --- Settings ---
 static const char    *AP_SSID          = "NMSVE-Update";
@@ -108,7 +108,7 @@ progress{width:100%;height:24px}
 </style></head><body>
 <h2>NMSVE Update</h2>
 <p class="box">Running now: <b>%BUILD%</b></p>
-<p>1. Choose the <b>nmsve-ota-&hellip;.bin</b> file (from Files &rarr; Downloads).</p>
+<p>1. Choose the <b>noise-&hellip;-ota-update.bin</b> file (from Files &rarr; Downloads).</p>
 <input type="file" id="f">
 <p>2. Upload it.</p>
 <button id="u" onclick="go()">Upload</button>
@@ -122,7 +122,7 @@ function go(){
   var f=document.getElementById('f').files[0];
   if(!f){say('Choose a file first.');return;}
   if(!/\.bin$/i.test(f.name)){say('That is not a .bin file.');return;}
-  if(/factory/i.test(f.name)){say('That is the FACTORY file (only for the Mac). Choose the nmsve-ota-... file.');return;}
+  if(/factory/i.test(f.name)){say('That is the FACTORY file (only for the Mac). Choose the noise-...-ota-update.bin file.');return;}
   if(f.size<100000||f.size>%MAX%){say('File size looks wrong ('+f.size+' bytes).');return;}
   var r=new FileReader();
   r.onload=function(){

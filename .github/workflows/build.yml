@@ -21,7 +21,7 @@ env:
   ARDUINO_CLI_VERSION: "1.1.1"
   # ESP32 Dev Module settings. DIO 80 MHz flash works on every FireBeetle.
   FQBN: "esp32:esp32:esp32:PartitionScheme=min_spiffs,CPUFreq=80,FlashMode=dio,FlashFreq=80,FlashSize=4M,DebugLevel=none"
-  SKETCH_DIR: "Noise_14"
+  SKETCH_DIR: "Noise"
   APP_SLOT_SIZE: "1966080"   # min_spiffs app slot (0x1E0000)
 
 jobs:
@@ -71,21 +71,52 @@ jobs:
           arduino-cli core install "esp32:esp32@${CORE_VERSION}"
 
       # ---------------- Build ----------------
-      - name: Set build name
+      - name: Read version (version.txt)
         id: meta
         run: |
-          SHA7="${GITHUB_SHA::7}"
-          BUILD="b${GITHUB_RUN_NUMBER}-${SHA7}"
+          VER="$(sed -n 1p version.txt | tr -d '[:space:]')"
+          DESC="$(sed -n 2p version.txt | tr -d '"\\' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+$'; then
+            echo "::error::version.txt line 1 must be a number like 15.0 or 15.1 (found: '$VER')"
+            exit 1
+          fi
+          if [ -z "$DESC" ]; then
+            echo "::error::version.txt line 2 must say what changed, e.g. 'Faster knob'"
+            exit 1
+          fi
           CRASH="${{ github.event_name == 'workflow_dispatch' && inputs.crash_test || false }}"
-          if [ "$CRASH" = "true" ]; then BUILD="${BUILD}-CRASHTEST"; fi
+          NAME="Noise ${VER} - ${DESC}"
+          FILE="noise-${VER}"
+          TAG="noise-${VER}"
+          if [ "$CRASH" = "true" ]; then
+            NAME="Noise ${VER} CRASH TEST (do not keep)"
+            FILE="noise-${VER}-CRASHTEST"
+            TAG="noise-${VER}-crashtest"
+          fi
           {
             echo "#pragma once"
-            echo "#define NMSVE_BUILD \"${BUILD}\""
+            echo "#define NMSVE_BUILD \"${NAME}\""
             if [ "$CRASH" = "true" ]; then echo "#define NMSVE_CRASH_TEST 1"; fi
           } > "$SKETCH_DIR/build_info.h"
           cat "$SKETCH_DIR/build_info.h"
-          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
-          echo "crash=$CRASH" >> "$GITHUB_OUTPUT"
+          {
+            echo "ver=$VER"
+            echo "desc=$DESC"
+            echo "name=$NAME"
+            echo "file=$FILE"
+            echo "tag=$TAG"
+            echo "crash=$CRASH"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: "Check: version number not used before"
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.meta.outputs.crash != 'true'
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Noise ${{ steps.meta.outputs.ver }} already exists. Change the number in version.txt (e.g. 15.1 for a fix, 16.0 for a new feature)."
+            exit 1
+          fi
+          echo "Version ${{ steps.meta.outputs.ver }} is new"
 
       - name: Compile
         run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir build "$SKETCH_DIR"
@@ -108,7 +139,7 @@ jobs:
           FREE=$((APP_SLOT_SIZE - SIZE))
           PCT=$((SIZE * 100 / APP_SLOT_SIZE))
           {
-            echo "### Firmware ${{ steps.meta.outputs.build }}"
+            echo "### ${{ steps.meta.outputs.name }}"
             echo "| | bytes |"
             echo "|---|---|"
             echo "| Firmware size | ${SIZE} |"
@@ -123,13 +154,13 @@ jobs:
 
       - name: Package files
         run: |
-          B="${{ steps.meta.outputs.build }}"
+          F="${{ steps.meta.outputs.file }}"
           mkdir -p dist
-          cp "build/${SKETCH_DIR}.ino.bin" "dist/nmsve-ota-${B}.bin"
+          cp "build/${SKETCH_DIR}.ino.bin" "dist/${F}-ota-update.bin"
           if [ "${{ steps.meta.outputs.crash }}" != "true" ]; then
             CORE="$HOME/.arduino15/packages/esp32/hardware/esp32/${CORE_VERSION}"
             ESPTOOL="$(find ~/.arduino15/packages/esp32/tools/esptool_py -name esptool.py -type f | head -1)"
-            python "$ESPTOOL" --chip esp32 merge_bin -o "dist/nmsve-factory-merged-${B}.bin" \
+            python "$ESPTOOL" --chip esp32 merge_bin -o "dist/${F}-factory-usb-only.bin" \
               --flash_mode dio --flash_freq 80m --flash_size 4MB \
               0x1000  "build/${SKETCH_DIR}.ino.bootloader.bin" \
               0x8000  "build/${SKETCH_DIR}.ino.partitions.bin" \
@@ -140,7 +171,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ steps.meta.outputs.build }}
+          name: ${{ steps.meta.outputs.file }}
           path: dist/*
 
       # ---------------- iPad-friendly download page ----------------
@@ -148,18 +179,19 @@ jobs:
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.meta.outputs.name }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          F: ${{ steps.meta.outputs.file }}
         run: |
-          B="${{ steps.meta.outputs.build }}"
-          MSG="$(git log -1 --pretty=%s)"
           if [ "${{ steps.meta.outputs.crash }}" = "true" ]; then
-            gh release create "${B}" dist/* --target "$GITHUB_SHA" --prerelease \
-              --title "CRASH TEST ${B} (do not keep)" \
-              --notes "Only for testing rollback. Upload it, it crashes after 5 seconds, and the old version must come back by itself."
+            gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --prerelease \
+              --title "$NAME" \
+              --notes "Only for testing rollback. Upload ${F}-ota-update.bin. It crashes after 5 seconds and the previous version must come back by itself."
           else
-            gh release create "${B}" dist/* --target "$GITHUB_SHA" --latest \
-              --title "Build ${B}" \
-              --notes "${MSG}
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --latest \
+              --title "$NAME" \
+              --notes "iPad / iPhone update: download **${F}-ota-update.bin**
 
-          iPad update: download **nmsve-ota-${B}.bin**.
-          Only for the first USB flash on a computer: nmsve-factory-merged-${B}.bin"
+          Only for a USB flash with a computer: ${F}-factory-usb-only.bin"
           fi
