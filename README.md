@@ -42,7 +42,8 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.8 test 1 | Test: original manufacturer knob code inside Noise 16.8 (jitter expected) |
 | Noise 16.8 test 2 | Test: Noise 16.8 with simple Bluetooth like the original (no pairing) |
 | Noise 16.9 | Solid base: pairing + auto reconnect, simple Bluetooth, knob reaches 0 and 127 sooner |
-| Noise 16.10 | Knob: even response all the way to both ends (factory correction), still fast |
+| Noise 16.10 | Knob: factory correction (felt worse, replaced by 16.11) |
+| Noise 16.11 | Knob: back to 16.9, with 0 and 127 reached 10% before each end |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".

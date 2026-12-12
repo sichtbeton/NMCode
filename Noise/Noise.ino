@@ -27,7 +27,6 @@
 #include <BLE2902.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
-#include <esp_adc_cal.h>
 
 // Version name, written by the cloud build (version.txt). Readable over Bluetooth.
 #if __has_include("build_info.h")
@@ -64,9 +63,8 @@ uint8_t midiCh = 1;
 bool z4cc = false;
 
 // --- KNOB STATE ---
-int kMin = 200, kMax = 2950;      // knob range in millivolts (calibrated, and widened automatically)
-esp_adc_cal_characteristics_t adcChars;  // this chip's factory ADC correction
-float knobPos = -1.0f;            // knob position (millivolts)
+int kMin = 250, kMax = 3850;      // knob range in raw ADC steps 0..4095 (calibrated, and widened automatically)
+float knobPos = -1.0f;            // knob position (raw ADC steps)
 uint8_t knobMidi = 0;             // current knob value 0..127
 
 uint8_t nON, nOFF, sCC;
@@ -100,10 +98,6 @@ unsigned long lastClockBlink = 0;
 bool clockBlinkState = false;
 
 // --- KNOB ENGINE ---
-// Fast raw readings, then the chip's factory correction once on the average:
-// as fast as raw reads, but even all the way to both ends.
-int toMv(int raw) { return (int)esp_adc_cal_raw_to_voltage((uint32_t)raw, &adcChars); }
-
 // Trimmed mean: sort the samples, average the middle half. Removes ADC spikes.
 int trimmedMean(int *s, int n) {
   for (int i = 1; i < n; i++) {
@@ -117,12 +111,12 @@ int trimmedMean(int *s, int n) {
   return (int)(sum / (b - a));
 }
 
-// One knob reading (mV) -> position -> knobMidi (0..127)
+// One knob reading (raw 0..4095) -> position -> knobMidi (0..127)
 // "Dead band" follower: the value follows the knob at once (no catching up);
 // tiny jitter inside the dead band is ignored.
-const float KNOB_DEADBAND = 10.0f;      // in mV; small = reactive (a little jitter is OK)
-const float KNOB_END_LOW = 0.05f;      // last 5% at the bottom always gives 0
-const float KNOB_END_HIGH = 0.07f;     // last 7% at the top always gives 127 (the knob creeps at the ends)
+const float KNOB_DEADBAND = 14.0f;      // in ADC steps; small = reactive (a little jitter is OK)
+const float KNOB_END_LOW = 0.10f;      // last 10% at the bottom always gives 0
+const float KNOB_END_HIGH = 0.10f;     // last 10% at the top always gives 127 (the knob creeps at the ends)
 int savedMin = 0, savedMax = 0;        // range as last stored in memory
 unsigned long lastRangeSave = 0;
 unsigned long outOfRangeSince = 0;     // when the knob went beyond the known range (0 = it is not)
@@ -159,8 +153,8 @@ void updateKnob(int raw) {
 // Remember a widened range after power-off (rare write, at most every 30 s)
 void saveKnobRangeIfWider() {
   if (millis() - lastRangeSave < 30000) return;
-  if (kMin > savedMin - 15 && kMax < savedMax + 15) return;
-  prefs.putInt("vmin", kMin); prefs.putInt("vmax", kMax);
+  if (kMin > savedMin - 20 && kMax < savedMax + 20) return;
+  prefs.putInt("rmin", kMin); prefs.putInt("rmax", kMax);
   savedMin = kMin; savedMax = kMax;
   lastRangeSave = millis();
 }
@@ -244,7 +238,7 @@ void triggerPanic() {
 }
 
 void runCalibration() {
-  // Spike-free readings (trimmed mean), corrected to millivolts
+  // Spike-free readings (trimmed mean), raw ADC steps
   int tMin = 10000, tMax = 0;
   int s[16];
   unsigned long start = millis();
@@ -252,15 +246,15 @@ void runCalibration() {
     esp_task_wdt_reset();
     digitalWrite(LED_BLUE, (millis() / 50) % 2);
     for (int i = 0; i < 16; i++) { s[i] = analogRead(PIN_ROTARY); delayMicroseconds(100); }
-    int v = toMv(trimmedMean(s, 16));
+    int v = trimmedMean(s, 16);
     if (v < tMin) tMin = v;
     if (v > tMax) tMax = v;
     delay(5);
   }
   int m = (tMax - tMin) / 66;  // 1.5% inward at both ends
   kMin = tMin + m; kMax = tMax - m;
-  if (kMax - kMin < 500) { kMin = 200; kMax = 2950; }
-  prefs.putInt("vmin", kMin); prefs.putInt("vmax", kMax);
+  if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
+  prefs.putInt("rmin", kMin); prefs.putInt("rmax", kMax);
   savedMin = kMin; savedMax = kMax;
   knobPos = -1.0f;
   digitalWrite(LED_BLUE, LOW);
@@ -278,7 +272,6 @@ void setup() {
   
   analogReadResolution(12);
   analogSetAttenuation(ADC_11db);
-  esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_12, ADC_WIDTH_BIT_12, 1100, &adcChars);
 
   digitalWrite(LED_BLUE, HIGH); digitalWrite(LED_GREEN, HIGH);
   delay(400);
@@ -306,9 +299,9 @@ void setup() {
 
   midiCh = prefs.getUChar("ch", 1);
   z4cc = prefs.getBool("z4cc", false);
-  kMin = prefs.getInt("vmin", 200);   // corrected millivolts (older keys used other scales)
-  kMax = prefs.getInt("vmax", 2950);
-  if (kMax - kMin < 500) { kMin = 200; kMax = 2950; }
+  kMin = prefs.getInt("rmin", 250);   // raw-scale range (older "kmin"/"kmax" were millivolts)
+  kMax = prefs.getInt("rmax", 3850);
+  if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
   savedMin = kMin; savedMax = kMax;
 
   nON = 0x90 + (midiCh - 1);
@@ -441,12 +434,12 @@ void handleRotary() {
   int n = 0;
   for (int block = 0; block < 4; block++) {
     for (int i = 0; i < 8; i++) {
-      samples[n++] = analogRead(PIN_ROTARY);  // fast raw read
+      samples[n++] = analogRead(PIN_ROTARY);  // fast raw read, like the original
       delayMicroseconds(20);
     }
     handleButtons();
   }
-  updateKnob(toMv(trimmedMean(samples, n)));
+  updateKnob(trimmedMean(samples, n));
   if (knobMidi == lastMidiValue) saveKnobRangeIfWider();  // only while the knob rests
 
   uint8_t v = knobMidi;

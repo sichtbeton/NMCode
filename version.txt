@@ -1,2 +1,2 @@
-16.10
-Knob: even response all the way to both ends (factory correction), still fast
+16.11
+Knob: back to 16.9, with 0 and 127 reached 10% before each end
