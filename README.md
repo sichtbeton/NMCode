@@ -40,6 +40,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.7 | Knob: original speed (full processor speed, fast reading, sends every 12 ms) |
 | Noise 16.8 | Knob: sends only when Bluetooth is free, so values never pile up |
 | Noise 16.8 test 1 | Test: original manufacturer knob code inside Noise 16.8 (jitter expected) |
+| Noise 16.8 test 2 | Test: Noise 16.8 with simple Bluetooth like the original (no pairing) |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
