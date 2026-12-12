@@ -1,2 +1,2 @@
-16.4
-Knob: asks the iPad for a faster Bluetooth connection
+16.5
+Clean-up: fixes menu, clock blink and knob range glitches, removes old code

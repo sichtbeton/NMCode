@@ -1,85 +1,24 @@
 /* =========================================================================================
- * PROJECT: NMSVE (Noise Machine - Straight Vibing Edition)
- * VERSION: 14.2.0 (TITANIUM-REFINED)
- * HARDWARE: DFRobot FireBeetle ESP32-WROOM-32
- * CORE: ESP32 Arduino Core v2.0.17 (Optimized for ESP-IDF 4.4)
+ * NMSVE "Noise Machine" - BLE MIDI controller firmware
+ * Hardware: DFRobot FireBeetle ESP32-WROOM-32 · ESP32 Arduino Core 2.0.17
+ * Version name and change list: version.txt and README.md (built by GitHub Actions)
  * =========================================================================================
- * REFINED ENGINE (v14.2.0):
- * - DIRECT VELOCITY: Pad velocity captured via raw ADC snap at moment of impact.
- * - CC THROTTLING: CC 100 only sends on integer change to prevent BLE queue lag.
- * - LINEARIZED VELOCITY: Pad velocity uses the same correction curve as CC 100.
- * - HARDENED ARCHITECTURE: Reverted to v13.9.0 stable loop and BLE stack.
- * - NOTE-OFF PRIORITY: Release events processed first to ensure zero hanging notes.
- * =========================================================================================
- * 
- * [1] BUILD GUIDE (IDE SETTINGS)
- * -----------------------------------------------------------------------------------------
- * - Board: "FireBeetle-ESP32" (or "ESP32 Dev Module")
- * - CPU Frequency: 80MHz (Optimized for power & BLE stability)
- * - Flash Frequency: 80MHz
- * - Flash Mode: QIO
- * - Partition Scheme: "Huge APP (3MB No OTA/1MB SPIFFS)"
- * - Core Debug Level: None
- * - Required Libraries: 
- *     - BLE (Built-in)
- *     - Preferences (Built-in)
- *     - esp_task_wdt (Built-in)
- * 
- * [2] USER MANUAL (HOW TO VIBE)
- * -----------------------------------------------------------------------------------------
- * - SLIDER ZONES:
- *     - Zone 0 (Bottom): Octave 1 (C1-B1) | Green LED ON
- *     - Zone 1: Octave 2 (C2-B2) | Green LED OFF
- *     - Zone 2: Octave 3 (C3-B3) | Green LED ON
- *     - Zone 3 (Top): Octave 4 (C4-B4) OR CC Mode (if Z4CC enabled)
- * 
- * - ROTARY KNOB:
- *     - Default: Controls Global Velocity (1-127).
- *     - Pad Held: Controls CC value for that specific pad (CC 50-61).
- * 
- * - BOOT MODIFIERS (Hold on Power-On):
- *     - Pad 1-8: Sets MIDI Channel (1-8).
- *     - Pad 9: Runs Rotary Calibration (15s, rotate knob fully).
- *     - Pad 12: Toggles Zone 4 CC Mode (Green LED blinks 4x for ON, 2x for OFF).
- * 
- * - MENU MODE (Hold 4 Corners for 3s):
- *     - Blue/Green LEDs alternate.
- *     - Pad 1-8: Change MIDI Channel.
- *     - Pad 9: Start Calibration.
- *     - Pad 12: Toggle Z4CC.
- *     - Device sends MIDI Panic (All Notes Off) on entry.
- * 
- * [3] DEVELOPER GUIDE (THE "TITANIUM" ENGINE)
- * -----------------------------------------------------------------------------------------
- * - ROTARY FILTERING:
- *     - 32-Sample Average: Deep oversampling with 100us settle time.
- *     - Sticky Hysteresis: 25-unit "Break-out" threshold.
- *     - Lockdown: ADC is ignored unless physical movement is confirmed.
- * 
- * - ADC LINEARIZATION:
- *     - 3-Segment Linear Correction: Fixes the ESP32's non-linear ADC curve for a 
- *       perfect 0-127 feel across the entire physical rotation.
- * 
- * - BLE & iOS STABILITY:
- *     - Bonding: Enabled via ESP_LE_AUTH_BOND for automatic reconnection.
- *     - No Heartbeat: Removed Active Sensing to prevent Koala timing conflicts.
- *     - MTU 517: Maximized for packet efficiency.
- *     - TX Power +9dBm: Maximum signal strength for reliable performance.
- * 
- * - PIN 34 CONFLICT:
- *     - Pin 34 is an Input-Only pin shared with the Battery Sense circuit.
- *     - Pad 12 uses digitalRead logic to detect presses reliably.
- * 
- * [4] PRODUCTION NOTES
- * -----------------------------------------------------------------------------------------
- * - 80MHz CPU: Selected for optimal BLE radio performance and reduced EMI.
- * - NO BATTERY MONITOR: Hardware reporting issues on this revision; removed.
- * - CALIBRATION: Essential for mapping physical knob limits to MIDI 0-127.
- * 
- * HARDWARE PINOUT:
- *   - SLIDER: Pin 36 (ADC1_CH0) | ROTARY: Pin 39 (ADC1_CH3)
- *   - PADS (1-12): 16, 17, 18, 21, 19, 25, 22, 23, 27, 26, 35, 34
- *   - LEDS: Blue (14), Green (4), Red (2)
+ * PLAYING
+ * - 12 pads send notes. Slider = 4 zones (octaves 1-4). Green LED on in zones 1 and 3.
+ *   Top zone sends CC 101-112 instead (if Z4CC is on).
+ * - Knob = velocity for all pads and CC 100. While a pad is held: CC 50 + pad + zone*12.
+ * - Blue LED: blinking = not connected, on = connected (short blink every beat of MIDI clock).
+ *
+ * SETTINGS (hold while switching on)
+ * - Pad 1-8 = MIDI channel 1-8 · Pad 9 = knob calibration (15 s, optional) · Pad 12 = Z4CC on/off
+ * - Pad 1 + Pad 4 (2 s) = update mode (Wi-Fi "NMSVE-Update", see ota_recovery.cpp)
+ *
+ * MENU (hold the 4 corner pads for 3 s while connected)
+ * - All notes off, then: Pad 1-8 = channel, Pad 9 = calibration, Pad 12 = Z4CC.
+ *
+ * PINS
+ * - Slider 36 · Knob 39 · LEDs blue 14, green 4
+ * - Pads 1-12: 16, 17, 18, 21, 19, 25, 22, 23, 27, 26, 35, 34 (34 also battery sense)
  * ========================================================================================= */
 
 #include <BLEDevice.h>
@@ -97,10 +36,8 @@
 #define NMSVE_BUILD "local-build"
 #endif
 
-#define DEBUG_MODE false
-
-// --- TUNING-ZENTRALE ---
-const uint8_t ROTARY_SEND_INTERVAL = 8;  // Noise 16.3: was 15 ms
+// --- TUNING ---
+const uint8_t ROTARY_SEND_INTERVAL = 8;  // knob CC at most every 8 ms
 const uint8_t PAD_DEBOUNCE_MS = 6;       
 const uint8_t SLIDER_CHECK_INTERVAL = 40; 
 
@@ -123,14 +60,11 @@ const uint8_t PAD_PINS[NUM_PADS] = { 16, 17, 18, 21, 19, 25, 22, 23, 27, 26, 35,
 
 Preferences prefs;
 uint8_t midiCh = 1;
-int rMin = 0, rMax = 4095;
 bool z4cc = false;
-float rotFactor = 0.0;
-float filteredRotary = -1.0;
 
 // --- KNOB STATE ---
 int kMinMv = 200, kMaxMv = 3000;  // knob range in millivolts (calibrated, and widened automatically)
-float knobMv = -1.0f;             // smoothed knob position (mV)
+float knobMv = -1.0f;             // knob position (mV)
 uint8_t knobMidi = 0;             // current knob value 0..127
 
 uint8_t nON, nOFF, sCC;
@@ -138,7 +72,6 @@ bool connected = false;
 
 unsigned long lastRotSend = 0;
 unsigned long lastSliderCheck = 0;
-int lastRawValue = 0;
 uint8_t lastMidiValue = 255;
 uint8_t currentZone = 0;
 uint8_t globalVel = 100;
@@ -164,14 +97,7 @@ uint8_t clockCount = 0;
 unsigned long lastClockBlink = 0;
 bool clockBlinkState = false;
 
-// --- ADC LINEARIZATION ---
-int linearizeADC(int raw) {
-  if (raw < 100) return map(raw, 0, 100, 0, 150);       
-  if (raw > 3200) return map(raw, 3200, 4095, 3100, 4095); 
-  return map(raw, 100, 3200, 150, 3100);               
-}
-
-// --- KNOB ENGINE (Noise 16.2) ---
+// --- KNOB ENGINE ---
 // Trimmed mean: sort the samples, average the middle half. Removes ADC spikes.
 int trimmedMean(int *s, int n) {
   for (int i = 1; i < n; i++) {
@@ -186,21 +112,28 @@ int trimmedMean(int *s, int n) {
 }
 
 // One knob reading (mV) -> position -> knobMidi (0..127)
-// Noise 16.2: "dead band" follower instead of smoothing. The value follows the
-// knob at once (no catching up); tiny jitter inside the dead band is ignored.
+// "Dead band" follower: the value follows the knob at once (no catching up);
+// tiny jitter inside the dead band is ignored.
 const float KNOB_DEADBAND_MV = 10.0f;   // small = reactive (a little jitter is OK)
 const float KNOB_END_ZONE = 0.03f;     // 3% at each end always gives 0 / 127
 int savedMinMv = 0, savedMaxMv = 0;    // range as last stored in memory
 unsigned long lastRangeSave = 0;
+uint8_t outOfRange = 0;                // readings in a row beyond the known range
 
 void updateKnob(int mv) {
   if (knobMv < 0) knobMv = (float)mv;
   if (mv > knobMv + KNOB_DEADBAND_MV) knobMv = (float)mv - KNOB_DEADBAND_MV;
   else if (mv < knobMv - KNOB_DEADBAND_MV) knobMv = (float)mv + KNOB_DEADBAND_MV;
 
-  // Range widens by itself if the knob goes further than the stored ends
-  if ((int)knobMv < kMinMv) kMinMv = (int)knobMv;
-  if ((int)knobMv > kMaxMv) kMaxMv = (int)knobMv;
+  // Range widens by itself if the knob stays beyond the known ends (~0.2 s),
+  // so a single glitch can never stretch it
+  if ((int)knobMv < kMinMv || (int)knobMv > kMaxMv) {
+    if (++outOfRange >= 20) {
+      if ((int)knobMv < kMinMv) kMinMv = (int)knobMv;
+      if ((int)knobMv > kMaxMv) kMaxMv = (int)knobMv;
+      outOfRange = 0;
+    }
+  } else outOfRange = 0;
 
   float x = (knobMv - (float)kMinMv) / (float)(kMaxMv - kMinMv);
   x = (x - KNOB_END_ZONE) / (1.0f - 2.0f * KNOB_END_ZONE);
@@ -228,7 +161,7 @@ class NMSVEServerCB : public BLEServerCallbacks {
   void onConnect(BLEServer *pS) {
     connected = true;
   }
-  // Noise 16.4: ask the iPad/iPhone for a fast connection (11.25-15 ms).
+  // Ask the iPad/iPhone for a fast connection (11.25-15 ms).
   // If iOS says no, it simply keeps its normal speed.
   void onConnect(BLEServer *pS, esp_ble_gatts_cb_param_t *param) {
     pS->updateConnParams(param->connect.remote_bda, 0x09, 0x0C, 0, 200);
@@ -254,17 +187,19 @@ void handleSmartAdvertising() {
 
 class NMSVECharacteristicCB : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *pC) {
-    std::string rxValue = pC->getValue();
-    if (rxValue.length() > 0) {
-      for (int i = 0; i < rxValue.length(); i++) {
-        uint8_t b = (uint8_t)rxValue[i];
-        if (b == 0xF8) { 
-          clockCount++;
-          if (clockCount >= 24) { 
-            clockCount = 0;
-            lastClockBlink = millis();
-            clockBlinkState = true;
-          }
+    // BLE-MIDI packet: [header] then [timestamp][status] pairs (+ data bytes).
+    // Only real status bytes count as clock, never timestamp bytes.
+    std::string rx = pC->getValue();
+    size_t len = rx.length();
+    for (size_t i = 1; i < len; i++) {
+      uint8_t b = (uint8_t)rx[i];
+      if (!(b & 0x80)) continue;                    // data byte
+      if (i + 1 < len && ((uint8_t)rx[i + 1] & 0x80)) {
+        i++;                                        // b was a timestamp; next is the status
+        if ((uint8_t)rx[i] == 0xF8 && ++clockCount >= 24) {
+          clockCount = 0;
+          lastClockBlink = millis();
+          clockBlinkState = true;
         }
       }
     }
@@ -285,8 +220,8 @@ uint8_t readPad(uint8_t i) {
 }
 
 void sendMidi(uint8_t stat, uint8_t d1, uint8_t d2) {
-  if (!connected) return;
-  // Noise 16.3: real BLE-MIDI timestamp (13-bit ms clock) instead of a fixed 0
+  if (!connected || stat < 0x80) return;  // never send an invalid message
+  // Real BLE-MIDI timestamp (13-bit millisecond clock)
   uint16_t ts = millis() & 0x1FFF;
   packet[0] = 0x80 | (ts >> 7);
   packet[1] = 0x80 | (ts & 0x7F);
@@ -305,7 +240,7 @@ void triggerPanic() {
 }
 
 void runCalibration() {
-  // Noise 16.1: spike-free readings (trimmed mean), stored in millivolts
+  // Spike-free readings (trimmed mean), stored in millivolts
   int tMin = 10000, tMax = 0;
   int s[16];
   unsigned long start = millis();
@@ -365,11 +300,7 @@ void setup() {
   }
 
   midiCh = prefs.getUChar("ch", 1);
-  rMin = prefs.getInt("min", 0);
-  rMax = prefs.getInt("max", 4095);
   z4cc = prefs.getBool("z4cc", false);
-  if (rMax <= rMin) { rMin = 0; rMax = 4095; }
-  rotFactor = 128.0f / (float)(rMax - rMin);
   kMinMv = prefs.getInt("kmin", 200);
   kMaxMv = prefs.getInt("kmax", 3000);
   if (kMaxMv - kMinMv < 500) { kMinMv = 200; kMaxMv = 3000; }
@@ -439,7 +370,7 @@ void loop() {
         digitalWrite(LED_BLUE, HIGH);
       }
 
-      // handleButtons() is now called INSIDE handleRotary() for interleaved sampling
+      // handleButtons() runs inside handleRotary(), between knob readings
       handleRotary();
       checkCornerMenu();
     } else {
@@ -490,11 +421,9 @@ void handleButtons() {
         padOffStat[i] = sCC; padOffNote[i] = 101 + i;
         sendMidi(sCC, 101 + i, 127);
       } else {
-        // Noise 16.1: velocity = current knob value (same smooth engine as the CC)
-        uint8_t vel = globalVel;
-
+        // Velocity = current knob value
         padOffStat[i] = nOFF; padOffNote[i] = 36 + (currentZone * 12) + i;
-        sendMidi(nON, padOffNote[i], vel);
+        sendMidi(nON, padOffNote[i], globalVel);
       }
       padState[i] = HIGH;
     }
@@ -553,6 +482,10 @@ void handleMenuMode() {
 
 void exitMenu() {
   inMenuMode = false; digitalWrite(LED_BLUE, HIGH); digitalWrite(LED_GREEN, LOW);
-  for (uint8_t i = 0; i < NUM_PADS; i++) padState[i] = readPad(i);
+  // Pads still held from the menu: mark as pressed, but send nothing on release
+  for (uint8_t i = 0; i < NUM_PADS; i++) {
+    padState[i] = readPad(i);
+    if (padState[i] == HIGH) padOffStat[i] = 0;
+  }
   delay(200);
 }
