@@ -1,2 +1,2 @@
-16.9
-Solid base: pairing + auto reconnect, simple Bluetooth, knob reaches 0 and 127 sooner
+16.10
+Knob: even response all the way to both ends (factory correction), still fast
