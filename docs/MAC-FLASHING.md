@@ -1,0 +1,68 @@
+# One-time USB flash with a Mac
+
+You do this **once**. After that, all updates go over Wi-Fi from the iPad or iPhone.
+Your saved settings (MIDI channel, knob calibration, Z4CC) reset to defaults. Set them again afterwards.
+
+## Before the day: check the Mac (2 minutes)
+
+1. Apple menu → **About This Mac**: note the macOS version.
+2. Open **Chrome** → menu → **Help → About Google Chrome**: note the version.
+3. Plug in the USB-to-TTL adapter, open https://espressif.github.io/esptool-js/ in Chrome, click **Connect**.
+   A port named like `cu.usbserial…`, `cu.wchusbserial…` or `cu.SLAB_USBtoUART` must appear in the list.
+   If the list is empty, the Mac has no driver for the adapter. Stop and ask for help.
+
+You need **Chrome 89 or newer**. Safari does not work.
+
+## What you need
+
+- The Mac with Chrome and internet
+- The USB-to-TTL adapter and its wires
+- One extra wire for BOOT
+
+## 1. Download the file (on the Mac)
+
+On github.com, open this repository → **Releases** → newest build →
+download **`nmsve-factory-merged-….bin`** (the FACTORY file, not the "ota" file).
+
+## 2. Wire it up (controller switched off)
+
+![Flashing pins](flashing-pins.png)
+
+| Adapter | Controller pin |
+|---|---|
+| GND | GND |
+| 3V3 (3.3 V, **not 5 V**) | 3V3 |
+| TX | RX |
+| RX | TX |
+
+Then connect the controller's **BOOT** pin to **GND** with the extra wire.
+
+## 3. Start in flashing mode
+
+Plug the adapter into the Mac **while BOOT is connected to GND**.
+(If the controller is already powered: touch **EN** to **GND** briefly while BOOT is on GND.)
+
+## 4. Flash
+
+1. Chrome → https://espressif.github.io/esptool-js/
+2. Baudrate: **115200** → **Connect** → choose the port → **Connect**.
+   The page shows "Chip is ESP32…".
+3. **Flash Address: `0x0`**, choose the **`nmsve-factory-merged-….bin`** file.
+4. Click **Program** and wait until it says it is done (a few minutes).
+
+If connecting fails: check that TX/RX are crossed, BOOT is on GND, then unplug and plug the adapter in again.
+
+## 5. Start it normally
+
+1. Remove the BOOT wire.
+2. Unplug the adapter and plug it in again (or touch EN to GND briefly).
+3. The controller starts as usual and shows up as **NMSVE** over Bluetooth.
+
+## 6. Before you give the Mac back: test the wireless update
+
+Follow the iPad steps in the main README:
+
+1. Do one normal wireless update, and confirm it with Pad 1 + Pad 4.
+2. Do the **CRASH TEST** update. The old version must come back by itself.
+
+When both work, you never need the cables again.
