@@ -128,7 +128,7 @@ bool z4cc = false;
 float rotFactor = 0.0;
 float filteredRotary = -1.0;
 
-// --- KNOB ENGINE (Noise 16.1) ---
+// --- KNOB STATE ---
 int kMinMv = 200, kMaxMv = 3000;  // knob range in millivolts (calibrated, and widened automatically)
 float knobMv = -1.0f;             // smoothed knob position (mV)
 uint8_t knobMidi = 0;             // current knob value 0..127
@@ -171,7 +171,7 @@ int linearizeADC(int raw) {
   return map(raw, 100, 3200, 150, 3100);               
 }
 
-// --- KNOB ENGINE (Noise 16.1) ---
+// --- KNOB ENGINE (Noise 16.2) ---
 // Trimmed mean: sort the samples, average the middle half. Removes ADC spikes.
 int trimmedMean(int *s, int n) {
   for (int i = 1; i < n; i++) {
@@ -185,29 +185,42 @@ int trimmedMean(int *s, int n) {
   return (int)(sum / (b - a));
 }
 
-// One knob reading (mV) -> smoothed position -> knobMidi (0..127)
+// One knob reading (mV) -> position -> knobMidi (0..127)
+// Noise 16.2: "dead band" follower instead of smoothing. The value follows the
+// knob at once (no catching up); tiny jitter inside the dead band is ignored.
+const float KNOB_DEADBAND_MV = 10.0f;   // small = reactive (a little jitter is OK)
+const float KNOB_END_ZONE = 0.03f;     // 3% at each end always gives 0 / 127
+int savedMinMv = 0, savedMaxMv = 0;    // range as last stored in memory
+unsigned long lastRangeSave = 0;
+
 void updateKnob(int mv) {
-  // Range widens by itself if the knob goes further than the stored ends
-  if (mv < kMinMv) kMinMv = mv;
-  if (mv > kMaxMv) kMaxMv = mv;
-
-  // Fast when turning, calm when still
   if (knobMv < 0) knobMv = (float)mv;
-  float d = fabsf((float)mv - knobMv);
-  float a = d > 60.0f ? 0.6f : (d > 20.0f ? 0.35f : 0.15f);
-  knobMv += a * ((float)mv - knobMv);
+  if (mv > knobMv + KNOB_DEADBAND_MV) knobMv = (float)mv - KNOB_DEADBAND_MV;
+  else if (mv < knobMv - KNOB_DEADBAND_MV) knobMv = (float)mv + KNOB_DEADBAND_MV;
 
-  // Small zones at both ends so 0 and 127 are always reachable
+  // Range widens by itself if the knob goes further than the stored ends
+  if ((int)knobMv < kMinMv) kMinMv = (int)knobMv;
+  if ((int)knobMv > kMaxMv) kMaxMv = (int)knobMv;
+
   float x = (knobMv - (float)kMinMv) / (float)(kMaxMv - kMinMv);
-  x = (x - 0.02f) / 0.96f;
+  x = (x - KNOB_END_ZONE) / (1.0f - 2.0f * KNOB_END_ZONE);
   if (x < 0.0f) x = 0.0f;
   if (x > 1.0f) x = 1.0f;
   float t = x * 127.0f;
 
   // Hysteresis: only change when clearly past the next step (no flicker)
-  if (t > knobMidi + 0.7f || t < knobMidi - 0.7f) knobMidi = (uint8_t)lroundf(t);
+  if (t > knobMidi + 0.6f || t < knobMidi - 0.6f) knobMidi = (uint8_t)lroundf(t);
   if (t >= 126.5f) knobMidi = 127;
   if (t <= 0.5f) knobMidi = 0;
+}
+
+// Remember a widened range after power-off (rare write, at most every 30 s)
+void saveKnobRangeIfWider() {
+  if (millis() - lastRangeSave < 30000) return;
+  if (kMinMv > savedMinMv - 15 && kMaxMv < savedMaxMv + 15) return;
+  prefs.putInt("kmin", kMinMv); prefs.putInt("kmax", kMaxMv);
+  savedMinMv = kMinMv; savedMaxMv = kMaxMv;
+  lastRangeSave = millis();
 }
 
 // --- BLE CALLBACKS ---
@@ -300,6 +313,7 @@ void runCalibration() {
   kMinMv = tMin + m; kMaxMv = tMax - m;
   if (kMaxMv - kMinMv < 500) { kMinMv = 200; kMaxMv = 3000; }
   prefs.putInt("kmin", kMinMv); prefs.putInt("kmax", kMaxMv);
+  savedMinMv = kMinMv; savedMaxMv = kMaxMv;
   knobMv = -1.0f;
   digitalWrite(LED_BLUE, LOW);
 }
@@ -350,6 +364,7 @@ void setup() {
   kMinMv = prefs.getInt("kmin", 200);
   kMaxMv = prefs.getInt("kmax", 3000);
   if (kMaxMv - kMinMv < 500) { kMinMv = 200; kMaxMv = 3000; }
+  savedMinMv = kMinMv; savedMaxMv = kMaxMv;
 
   nON = 0x90 + (midiCh - 1);
   nOFF = 0x80 + (midiCh - 1);
@@ -478,17 +493,18 @@ void handleButtons() {
 }
 
 void handleRotary() {
-  // Noise 16.1 knob engine: 32 samples, pads checked between blocks (low pad latency)
+  // Knob engine: 32 samples, pads checked between blocks (low pad latency)
   int samples[32];
   int n = 0;
   for (int block = 0; block < 4; block++) {
     for (int i = 0; i < 8; i++) {
       samples[n++] = analogReadMilliVolts(PIN_ROTARY);
-      delayMicroseconds(100);
+      delayMicroseconds(20);
     }
     handleButtons();
   }
   updateKnob(trimmedMean(samples, n));
+  if (knobMidi == lastMidiValue) saveKnobRangeIfWider();  // only while the knob rests
 
   uint8_t v = knobMidi;
   globalVel = v < 1 ? 1 : v;

@@ -1,2 +1,2 @@
-16.1
-Knob: faster, reaches both ends, no more recalibrating
+16.2
+Knob: follows instantly, remembers its range after power-off
