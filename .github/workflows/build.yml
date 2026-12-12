@@ -1,0 +1,165 @@
+name: Build firmware
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      crash_test:
+        description: "Build the CRASH TEST version (only for testing rollback)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CORE_VERSION: "2.0.17"
+  ARDUINO_CLI_VERSION: "1.1.1"
+  # ESP32 Dev Module settings. DIO 80 MHz flash works on every FireBeetle.
+  FQBN: "esp32:esp32:esp32:PartitionScheme=min_spiffs,CPUFreq=80,FlashMode=dio,FlashFreq=80,FlashSize=4M,DebugLevel=none"
+  SKETCH_DIR: "Noise_14"
+  APP_SLOT_SIZE: "1966080"   # min_spiffs app slot (0x1E0000)
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------------- Safety guards ----------------
+      - name: "Guard: update/rollback file is unchanged"
+        run: |
+          expected="$(cut -d' ' -f1 .github/ota_recovery.sha256)"
+          actual="$(sha256sum "$SKETCH_DIR/ota_recovery.cpp" | cut -d' ' -f1)"
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::ota_recovery.cpp was changed. This file keeps update mode and rollback working. Undo the change."
+            exit 1
+          fi
+
+      - name: "Guard: sketch does not touch update/rollback internals"
+        run: |
+          if grep -rnE 'verifyRollbackLater|initVariant|esp_ota_mark_app_valid|esp_ota_set_boot_partition|esp_ota_begin|Update\.' \
+               --exclude=ota_recovery.cpp "$SKETCH_DIR"; then
+            echo "::error::Only ota_recovery.cpp may use these. Remove them from the sketch."
+            exit 1
+          fi
+
+      # ---------------- Toolchain ----------------
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyserial
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: ${{ env.ARDUINO_CLI_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino15-esp32-${{ env.CORE_VERSION }}-cli-${{ env.ARDUINO_CLI_VERSION }}
+
+      - name: Install ESP32 core ${{ env.CORE_VERSION }}
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@${CORE_VERSION}"
+
+      # ---------------- Build ----------------
+      - name: Set build name
+        id: meta
+        run: |
+          SHA7="${GITHUB_SHA::7}"
+          BUILD="b${GITHUB_RUN_NUMBER}-${SHA7}"
+          CRASH="${{ github.event_name == 'workflow_dispatch' && inputs.crash_test || false }}"
+          if [ "$CRASH" = "true" ]; then BUILD="${BUILD}-CRASHTEST"; fi
+          {
+            echo "#pragma once"
+            echo "#define NMSVE_BUILD \"${BUILD}\""
+            if [ "$CRASH" = "true" ]; then echo "#define NMSVE_CRASH_TEST 1"; fi
+          } > "$SKETCH_DIR/build_info.h"
+          cat "$SKETCH_DIR/build_info.h"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "crash=$CRASH" >> "$GITHUB_OUTPUT"
+
+      - name: Compile
+        run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir build "$SKETCH_DIR"
+
+      - name: "Check: rollback hooks are really active"
+        run: |
+          NM="$(find ~/.arduino15/packages/esp32/tools -name xtensa-esp32-elf-nm -type f | head -1)"
+          ELF="build/${SKETCH_DIR}.ino.elf"
+          for sym in verifyRollbackLater initVariant; do
+            if ! "$NM" "$ELF" | grep -qE "^[0-9a-f]+ T ${sym}$"; then
+              echo "::error::${sym} is not active (missing extern \"C\"?). Rollback/update mode would NOT work."
+              exit 1
+            fi
+          done
+          echo "Rollback hooks OK"
+
+      - name: "Check: size fits the update slot"
+        run: |
+          SIZE=$(stat -c%s "build/${SKETCH_DIR}.ino.bin")
+          FREE=$((APP_SLOT_SIZE - SIZE))
+          PCT=$((SIZE * 100 / APP_SLOT_SIZE))
+          {
+            echo "### Firmware ${{ steps.meta.outputs.build }}"
+            echo "| | bytes |"
+            echo "|---|---|"
+            echo "| Firmware size | ${SIZE} |"
+            echo "| Update slot | ${APP_SLOT_SIZE} |"
+            echo "| Free | ${FREE} (${PCT}% used) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SIZE" -gt "$APP_SLOT_SIZE" ]; then
+            echo "::error::Firmware is ${SIZE} bytes, slot is ${APP_SLOT_SIZE}. Too big by $((-FREE)) bytes."
+            exit 1
+          fi
+          echo "Size OK: ${SIZE} / ${APP_SLOT_SIZE} bytes (${PCT}%)"
+
+      - name: Package files
+        run: |
+          B="${{ steps.meta.outputs.build }}"
+          mkdir -p dist
+          cp "build/${SKETCH_DIR}.ino.bin" "dist/nmsve-ota-${B}.bin"
+          if [ "${{ steps.meta.outputs.crash }}" != "true" ]; then
+            CORE="$HOME/.arduino15/packages/esp32/hardware/esp32/${CORE_VERSION}"
+            ESPTOOL="$(find ~/.arduino15/packages/esp32/tools/esptool_py -name esptool.py -type f | head -1)"
+            python "$ESPTOOL" --chip esp32 merge_bin -o "dist/nmsve-factory-merged-${B}.bin" \
+              --flash_mode dio --flash_freq 80m --flash_size 4MB \
+              0x1000  "build/${SKETCH_DIR}.ino.bootloader.bin" \
+              0x8000  "build/${SKETCH_DIR}.ino.partitions.bin" \
+              0xe000  "${CORE}/tools/partitions/boot_app0.bin" \
+              0x10000 "build/${SKETCH_DIR}.ino.bin"
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ steps.meta.outputs.build }}
+          path: dist/*
+
+      # ---------------- iPad-friendly download page ----------------
+      - name: Publish GitHub Release
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          B="${{ steps.meta.outputs.build }}"
+          MSG="$(git log -1 --pretty=%s)"
+          if [ "${{ steps.meta.outputs.crash }}" = "true" ]; then
+            gh release create "${B}" dist/* --target "$GITHUB_SHA" --prerelease \
+              --title "CRASH TEST ${B} (do not keep)" \
+              --notes "Only for testing rollback. Upload it, it crashes after 5 seconds, and the old version must come back by itself."
+          else
+            gh release create "${B}" dist/* --target "$GITHUB_SHA" --latest \
+              --title "Build ${B}" \
+              --notes "${MSG}
+
+          iPad update: download **nmsve-ota-${B}.bin**.
+          Only for the first USB flash on a computer: nmsve-factory-merged-${B}.bin"
+          fi
