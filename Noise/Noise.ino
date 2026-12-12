@@ -37,7 +37,7 @@
 #endif
 
 // --- TUNING ---
-const uint8_t ROTARY_SEND_INTERVAL = 25; // knob CC at most every 25 ms (faster fills the Bluetooth queue = lag)
+const uint8_t ROTARY_SEND_INTERVAL = 12; // knob CC at most every 12 ms (like the original)
 const uint8_t PAD_DEBOUNCE_MS = 6;       
 const uint8_t SLIDER_CHECK_INTERVAL = 40; 
 
@@ -63,8 +63,8 @@ uint8_t midiCh = 1;
 bool z4cc = false;
 
 // --- KNOB STATE ---
-int kMinMv = 200, kMaxMv = 3000;  // knob range in millivolts (calibrated, and widened automatically)
-float knobMv = -1.0f;             // knob position (mV)
+int kMin = 250, kMax = 3850;      // knob range in raw ADC steps 0..4095 (calibrated, and widened automatically)
+float knobPos = -1.0f;            // knob position (raw ADC steps)
 uint8_t knobMidi = 0;             // current knob value 0..127
 
 uint8_t nON, nOFF, sCC;
@@ -111,31 +111,33 @@ int trimmedMean(int *s, int n) {
   return (int)(sum / (b - a));
 }
 
-// One knob reading (mV) -> position -> knobMidi (0..127)
+// One knob reading (raw 0..4095) -> position -> knobMidi (0..127)
 // "Dead band" follower: the value follows the knob at once (no catching up);
 // tiny jitter inside the dead band is ignored.
-const float KNOB_DEADBAND_MV = 10.0f;   // small = reactive (a little jitter is OK)
+const float KNOB_DEADBAND = 14.0f;      // in ADC steps; small = reactive (a little jitter is OK)
 const float KNOB_END_ZONE = 0.03f;     // 3% at each end always gives 0 / 127
-int savedMinMv = 0, savedMaxMv = 0;    // range as last stored in memory
+int savedMin = 0, savedMax = 0;        // range as last stored in memory
 unsigned long lastRangeSave = 0;
-uint8_t outOfRange = 0;                // readings in a row beyond the known range
+unsigned long outOfRangeSince = 0;     // when the knob went beyond the known range (0 = it is not)
 
-void updateKnob(int mv) {
-  if (knobMv < 0) knobMv = (float)mv;
-  if (mv > knobMv + KNOB_DEADBAND_MV) knobMv = (float)mv - KNOB_DEADBAND_MV;
-  else if (mv < knobMv - KNOB_DEADBAND_MV) knobMv = (float)mv + KNOB_DEADBAND_MV;
+void updateKnob(int raw) {
+  if (knobPos < 0) knobPos = (float)raw;
+  if (raw > knobPos + KNOB_DEADBAND) knobPos = (float)raw - KNOB_DEADBAND;
+  else if (raw < knobPos - KNOB_DEADBAND) knobPos = (float)raw + KNOB_DEADBAND;
 
   // Range widens by itself if the knob stays beyond the known ends (~0.2 s),
   // so a single glitch can never stretch it
-  if ((int)knobMv < kMinMv || (int)knobMv > kMaxMv) {
-    if (++outOfRange >= 20) {
-      if ((int)knobMv < kMinMv) kMinMv = (int)knobMv;
-      if ((int)knobMv > kMaxMv) kMaxMv = (int)knobMv;
-      outOfRange = 0;
+  int p = (int)knobPos;
+  if (p < kMin || p > kMax) {
+    if (outOfRangeSince == 0) outOfRangeSince = millis() | 1;
+    else if (millis() - outOfRangeSince > 200) {
+      if (p < kMin) kMin = p;
+      if (p > kMax) kMax = p;
+      outOfRangeSince = 0;
     }
-  } else outOfRange = 0;
+  } else outOfRangeSince = 0;
 
-  float x = (knobMv - (float)kMinMv) / (float)(kMaxMv - kMinMv);
+  float x = (knobPos - (float)kMin) / (float)(kMax - kMin);
   x = (x - KNOB_END_ZONE) / (1.0f - 2.0f * KNOB_END_ZONE);
   if (x < 0.0f) x = 0.0f;
   if (x > 1.0f) x = 1.0f;
@@ -150,9 +152,9 @@ void updateKnob(int mv) {
 // Remember a widened range after power-off (rare write, at most every 30 s)
 void saveKnobRangeIfWider() {
   if (millis() - lastRangeSave < 30000) return;
-  if (kMinMv > savedMinMv - 15 && kMaxMv < savedMaxMv + 15) return;
-  prefs.putInt("kmin", kMinMv); prefs.putInt("kmax", kMaxMv);
-  savedMinMv = kMinMv; savedMaxMv = kMaxMv;
+  if (kMin > savedMin - 20 && kMax < savedMax + 20) return;
+  prefs.putInt("rmin", kMin); prefs.putInt("rmax", kMax);
+  savedMin = kMin; savedMax = kMax;
   lastRangeSave = millis();
 }
 
@@ -240,31 +242,31 @@ void triggerPanic() {
 }
 
 void runCalibration() {
-  // Spike-free readings (trimmed mean), stored in millivolts
+  // Spike-free readings (trimmed mean), raw ADC steps
   int tMin = 10000, tMax = 0;
   int s[16];
   unsigned long start = millis();
   while (millis() - start < 15000) {
     esp_task_wdt_reset();
     digitalWrite(LED_BLUE, (millis() / 50) % 2);
-    for (int i = 0; i < 16; i++) { s[i] = analogReadMilliVolts(PIN_ROTARY); delayMicroseconds(100); }
+    for (int i = 0; i < 16; i++) { s[i] = analogRead(PIN_ROTARY); delayMicroseconds(100); }
     int v = trimmedMean(s, 16);
     if (v < tMin) tMin = v;
     if (v > tMax) tMax = v;
     delay(5);
   }
   int m = (tMax - tMin) / 66;  // 1.5% inward at both ends
-  kMinMv = tMin + m; kMaxMv = tMax - m;
-  if (kMaxMv - kMinMv < 500) { kMinMv = 200; kMaxMv = 3000; }
-  prefs.putInt("kmin", kMinMv); prefs.putInt("kmax", kMaxMv);
-  savedMinMv = kMinMv; savedMaxMv = kMaxMv;
-  knobMv = -1.0f;
+  kMin = tMin + m; kMax = tMax - m;
+  if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
+  prefs.putInt("rmin", kMin); prefs.putInt("rmax", kMax);
+  savedMin = kMin; savedMax = kMax;
+  knobPos = -1.0f;
   digitalWrite(LED_BLUE, LOW);
 }
 
 void setup() {
   delay(500);
-  setCpuFrequencyMhz(80);
+  setCpuFrequencyMhz(240);  // full speed, like the original (Bluetooth keeps up with the knob)
   esp_task_wdt_init(5, true);
   esp_task_wdt_add(NULL);
 
@@ -301,10 +303,10 @@ void setup() {
 
   midiCh = prefs.getUChar("ch", 1);
   z4cc = prefs.getBool("z4cc", false);
-  kMinMv = prefs.getInt("kmin", 200);
-  kMaxMv = prefs.getInt("kmax", 3000);
-  if (kMaxMv - kMinMv < 500) { kMinMv = 200; kMaxMv = 3000; }
-  savedMinMv = kMinMv; savedMaxMv = kMaxMv;
+  kMin = prefs.getInt("rmin", 250);   // raw-scale range (older "kmin"/"kmax" were millivolts)
+  kMax = prefs.getInt("rmax", 3850);
+  if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
+  savedMin = kMin; savedMax = kMax;
 
   nON = 0x90 + (midiCh - 1);
   nOFF = 0x80 + (midiCh - 1);
@@ -376,7 +378,7 @@ void loop() {
     } else {
       handleMenuMode();
     }
-    delay(5); // Loop Throttle: Mimics manufacturer timing for BLE stability
+    delay(1); // short breather (was 5 ms)
   }
 }
 
@@ -436,7 +438,7 @@ void handleRotary() {
   int n = 0;
   for (int block = 0; block < 4; block++) {
     for (int i = 0; i < 8; i++) {
-      samples[n++] = analogReadMilliVolts(PIN_ROTARY);
+      samples[n++] = analogRead(PIN_ROTARY);  // fast raw read, like the original
       delayMicroseconds(20);
     }
     handleButtons();

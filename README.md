@@ -35,6 +35,8 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.3 | Knob: less delay (sends more often, correct MIDI timing) |
 | Noise 16.4 | Knob: asks the iPad for a faster Bluetooth connection |
 | Noise 16.5 | Clean-up: fixes menu, clock blink and knob range glitches, removes old code |
+| Noise 16.6 | Knob: no more trailing after fast turns (sends less often, always the newest value) |
+| Noise 16.7 | Knob: original speed (full processor speed, fast reading, sends every 12 ms) |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
