@@ -23,6 +23,7 @@ Simple updates (no rollback) + version over Bluetooth
 - **Bug fix or small tweak:** raise the number after the dot: 16.0 → 16.1 → 16.2 …
 - **New feature or bigger change:** next whole number: 16.x → 17.0
 - Line 2 says in plain words what changed.
+- **Test version (a step sideways, not forward):** keep the number and add `test` and a count: `16.8 test 1`, `16.8 test 2` … It shows up on the Releases page marked as a pre-release.
 - **Every change needs a new number.** If you forget, the build stops with a message telling you to change it.
 
 | Version | What |
@@ -38,6 +39,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.6 | Knob: no more trailing after fast turns (sends less often, always the newest value) |
 | Noise 16.7 | Knob: original speed (full processor speed, fast reading, sends every 12 ms) |
 | Noise 16.8 | Knob: sends only when Bluetooth is free, so values never pile up |
+| Noise 16.8 test 1 | Test: original manufacturer knob code inside Noise 16.8 (jitter expected) |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".

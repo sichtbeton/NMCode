@@ -445,33 +445,34 @@ bool bleLineFree() {
   return f >= bleMaxFree;
 }
 
-void handleRotary() {
-  // Knob engine: 32 samples, pads checked between blocks (low pad latency)
-  int samples[32];
-  int n = 0;
-  for (int block = 0; block < 4; block++) {
-    for (int i = 0; i < 8; i++) {
-      samples[n++] = analogRead(PIN_ROTARY);  // fast raw read, like the original
-      delayMicroseconds(20);
-    }
-    handleButtons();
-  }
-  updateKnob(trimmedMean(samples, n));
-  if (knobMidi == lastMidiValue) saveKnobRangeIfWider();  // only while the knob rests
+// ===== TEST 1: the manufacturer's original knob code, 1:1 =====
+// 15 readings 1 ms apart, running average of the last 15, 0..127 by plain map(),
+// sent on every change with no waiting. Pads are checked between readings.
+// (Our own knob engine above is unused in this test.)
+int origReadings[15] = { 0 };
+int origIdx = 0, origTotal = 0, origAvg = 0;
 
-  uint8_t v = knobMidi;
+void handleRotary() {
+  for (int p = 0; p < 15; p++) {
+    int m = map(analogRead(PIN_ROTARY), 0, 4095, 0, 127);
+    origTotal = origTotal - origReadings[origIdx];
+    origReadings[origIdx] = m;
+    origTotal = origTotal + m;
+    origIdx = (origIdx + 1) % 15;
+    origAvg = origTotal / 15;
+    delay(1);
+    if (p % 5 == 4) handleButtons();
+  }
+
+  uint8_t v = (uint8_t)origAvg;
   globalVel = v < 1 ? 1 : v;
 
-  // CC THROTTLING: only send when the value changed, at most every ROTARY_SEND_INTERVAL ms
-  // Send only when the Bluetooth line is free, so knob values never pile up
-  // (no catching up). Safety: after 100 ms it sends anyway.
-  if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL &&
-      (bleLineFree() || millis() - lastRotSend > 100)) {
+  if (v != lastMidiValue) {
     int act = -1;
     for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }
     if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), v);
     else sendMidi(sCC, 100, v);
-    lastMidiValue = v; lastRotSend = millis();
+    lastMidiValue = v;
   }
 }
 

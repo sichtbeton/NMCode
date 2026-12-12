@@ -72,10 +72,11 @@ jobs:
       - name: Read version (version.txt)
         id: meta
         run: |
-          VER="$(sed -n 1p version.txt | tr -d '[:space:]')"
+          # "16.8" = normal version, "16.8 test 1" = test version (a step sideways)
+          VER="$(sed -n 1p version.txt | tr -s '[:space:]' ' ' | sed 's/^ //;s/ $//')"
           DESC="$(sed -n 2p version.txt | tr -d '"\\' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+$'; then
-            echo "::error::version.txt line 1 must be a number like 15.0 or 15.1 (found: '$VER')"
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+( test [0-9]+)?$'; then
+            echo "::error::version.txt line 1 must be like 16.1, or 16.1 test 1 for a test version (found: '$VER')"
             exit 1
           fi
           if [ -z "$DESC" ]; then
@@ -83,8 +84,9 @@ jobs:
             exit 1
           fi
           NAME="Noise ${VER} - ${DESC}"
-          FILE="noise-${VER}"
-          TAG="noise-${VER}"
+          FILE="noise-${VER// /-}"
+          TAG="$FILE"
+          case "$VER" in *test*) TEST=true ;; *) TEST=false ;; esac
           {
             echo "#pragma once"
             echo "#define NMSVE_BUILD \"${NAME}\""
@@ -96,6 +98,7 @@ jobs:
             echo "name=$NAME"
             echo "file=$FILE"
             echo "tag=$TAG"
+            echo "test=$TEST"
           } >> "$GITHUB_OUTPUT"
 
       - name: "Check: version number not used before"
@@ -170,8 +173,10 @@ jobs:
           NAME: ${{ steps.meta.outputs.name }}
           TAG: ${{ steps.meta.outputs.tag }}
           F: ${{ steps.meta.outputs.file }}
+          TEST: ${{ steps.meta.outputs.test }}
         run: |
-          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --latest \
+          if [ "$TEST" = true ]; then KIND="--prerelease --latest=false"; else KIND="--latest"; fi
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" $KIND \
             --title "$NAME" \
             --notes "iPad / iPhone update: download **${F}-ota-update.bin**
 
