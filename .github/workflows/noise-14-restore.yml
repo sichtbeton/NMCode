@@ -1,0 +1,84 @@
+name: Noise 14.2 restore file
+
+# Builds the original Noise 14.2 (USB only, no wireless update) as a safety net.
+# Runs only when the frozen copy in archive/noise-14.2 changes, or by hand.
+on:
+  push:
+    paths:
+      - "archive/noise-14.2/**"
+      - ".github/workflows/noise-14-restore.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CORE_VERSION: "2.0.17"
+  ARDUINO_CLI_VERSION: "1.1.1"
+  # Original settings: board "FireBeetle-ESP32", flash 80 MHz (as in the original NMCode instructions)
+  FQBN: "esp32:esp32:firebeetle32:FlashFreq=80,DebugLevel=none"
+  SKETCH_DIR: "archive/noise-14.2/Noise_14"
+  TAG: "noise-14.2"
+  FILE: "noise-14.2-factory-usb-only.bin"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyserial
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: ${{ env.ARDUINO_CLI_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino15-esp32-${{ env.CORE_VERSION }}-cli-${{ env.ARDUINO_CLI_VERSION }}
+
+      - name: Install ESP32 core ${{ env.CORE_VERSION }}
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@${CORE_VERSION}"
+
+      - name: Compile Noise 14.2 (unchanged)
+        run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir build "$SKETCH_DIR"
+
+      - name: Make single USB file (flash at 0x0)
+        run: |
+          CORE="$HOME/.arduino15/packages/esp32/hardware/esp32/${CORE_VERSION}"
+          ESPTOOL="$(find ~/.arduino15/packages/esp32/tools/esptool_py -name esptool.py -type f | head -1)"
+          mkdir -p dist
+          python "$ESPTOOL" --chip esp32 merge_bin -o "dist/${FILE}" \
+            --flash_mode dio --flash_freq 80m --flash_size 4MB \
+            0x1000  build/Noise_14.ino.bootloader.bin \
+            0x8000  build/Noise_14.ino.partitions.bin \
+            0xe000  "${CORE}/tools/partitions/boot_app0.bin" \
+            0x10000 build/Noise_14.ino.bin
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noise-14.2
+          path: dist/*
+
+      - name: Publish release "Noise 14.2"
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
+          gh release create "$TAG" "dist/${FILE}" --target "$GITHUB_SHA" --latest=false \
+            --title "Noise 14.2 - original (USB restore only)" \
+            --notes "The original Noise 14.2 exactly as before, for going back with a USB cable on a computer.
+
+          Flash ${FILE} at address 0x0, same steps as docs/MAC-FLASHING.md.
+
+          This version has NO wireless update. Do not upload it over Wi-Fi."

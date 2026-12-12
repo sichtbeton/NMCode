@@ -2,6 +2,9 @@ name: Build firmware
 
 on:
   push:
+    paths:
+      - "Noise/**"
+      - "version.txt"
   workflow_dispatch:
     inputs:
       crash_test:

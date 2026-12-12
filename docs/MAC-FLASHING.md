@@ -66,3 +66,13 @@ Follow the iPad steps in the main README:
 2. Do the **CRASH TEST** update. The old version must come back by itself.
 
 When both work, you never need the cables again.
+
+## If something goes wrong: go back to Noise 14.2
+
+If Noise 15 does not work after flashing, put the original back while the Mac is still there:
+
+1. **Releases** → **Noise 14.2 - original (USB restore only)** → download **`noise-14.2-factory-usb-only.bin`**.
+2. Do steps 2–5 above again with that file (Flash Address `0x0`).
+
+The controller is then exactly like before (settings reset to defaults).
+Noise 14.2 has no wireless update, so this only works with the cable.

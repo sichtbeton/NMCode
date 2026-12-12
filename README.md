@@ -5,7 +5,7 @@ Firmware for the NMSVE BLE MIDI controller, with **wireless updates from iPad or
 - Code: [`Noise/Noise.ino`](Noise/Noise.ino)
 - Version number: [`version.txt`](version.txt)
 - One-time USB flash with a Mac: [`docs/MAC-FLASHING.md`](docs/MAC-FLASHING.md)
-- Old code from before Noise 14: [`archive/`](archive/) (kept, not used)
+- Old code: [`archive/`](archive/) (original NMCode, and a frozen copy of Noise 14.2 for USB restore)
 
 Every change you save on GitHub is built in the cloud automatically (about 5 minutes).
 The finished files appear under **Releases** (right side of the repository page).
@@ -27,7 +27,7 @@ OTA update + rollback
 
 | Version | What |
 |---|---|
-| Noise 14.2 | Starting point (USB flashing only) |
+| Noise 14.2 | Original starting point. USB restore file on the Releases page (no wireless update) |
 | Noise 15.0 | Wireless update + rollback (Noise 14.2 code unchanged) |
 
 ## Update from the iPad or iPhone
