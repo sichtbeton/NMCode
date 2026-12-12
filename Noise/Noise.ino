@@ -27,12 +27,6 @@
 #include <BLE2902.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
-#include <esp_gatt_common_api.h>
-
-// ===== TEST 2: Bluetooth set up like the manufacturer's original =====
-// No pairing, no encryption, no big-packet request, no fast-connection request.
-// Everything else is Noise 16.8. Set to 0 to get normal 16.8 Bluetooth back.
-#define TEST2_PLAIN_BT 1
 
 // Version name, written by the cloud build (version.txt). Readable over Bluetooth.
 #if __has_include("build_info.h")
@@ -95,7 +89,6 @@ bool inMenuMode = false;
 bool menuReady = false;
 unsigned long menuTimer = 0;
 
-BLEServer *pServer = nullptr;
 BLECharacteristic *pChar;
 uint8_t packet[5] = { 0x80, 0x80, 0x00, 0x00, 0x00 };
 
@@ -122,7 +115,8 @@ int trimmedMean(int *s, int n) {
 // "Dead band" follower: the value follows the knob at once (no catching up);
 // tiny jitter inside the dead band is ignored.
 const float KNOB_DEADBAND = 14.0f;      // in ADC steps; small = reactive (a little jitter is OK)
-const float KNOB_END_ZONE = 0.03f;     // 3% at each end always gives 0 / 127
+const float KNOB_END_LOW = 0.05f;      // last 5% at the bottom always gives 0
+const float KNOB_END_HIGH = 0.07f;     // last 7% at the top always gives 127 (the knob creeps at the ends)
 int savedMin = 0, savedMax = 0;        // range as last stored in memory
 unsigned long lastRangeSave = 0;
 unsigned long outOfRangeSince = 0;     // when the knob went beyond the known range (0 = it is not)
@@ -145,7 +139,7 @@ void updateKnob(int raw) {
   } else outOfRangeSince = 0;
 
   float x = (knobPos - (float)kMin) / (float)(kMax - kMin);
-  x = (x - KNOB_END_ZONE) / (1.0f - 2.0f * KNOB_END_ZONE);
+  x = (x - KNOB_END_LOW) / (1.0f - KNOB_END_LOW - KNOB_END_HIGH);
   if (x < 0.0f) x = 0.0f;
   if (x > 1.0f) x = 1.0f;
   float t = x * 127.0f;
@@ -169,13 +163,6 @@ void saveKnobRangeIfWider() {
 class NMSVEServerCB : public BLEServerCallbacks {
   void onConnect(BLEServer *pS) {
     connected = true;
-  }
-  // Ask the iPad/iPhone for a fast connection (11.25-15 ms).
-  // If iOS says no, it simply keeps its normal speed.
-  void onConnect(BLEServer *pS, esp_ble_gatts_cb_param_t *param) {
-#if !TEST2_PLAIN_BT
-    pS->updateConnParams(param->connect.remote_bda, 0x09, 0x0C, 0, 200);
-#endif
   }
   void onDisconnect(BLEServer *pS) {
     connected = false;
@@ -324,16 +311,12 @@ void setup() {
   bootTime = millis();
 
   BLEDevice::init("NMSVE");
-#if !TEST2_PLAIN_BT
-  BLEDevice::setMTU(517);
-#endif
   BLEDevice::setPower(ESP_PWR_LVL_P9); 
   
   BLEServer *pS = BLEDevice::createServer();
-  pServer = pS;
   pS->setCallbacks(new NMSVEServerCB());
   
-#if !TEST2_PLAIN_BT
+  // Pairing (bonding): the iPad remembers the controller and reconnects by itself
   BLEDevice::setEncryptionLevel(ESP_BLE_SEC_ENCRYPT);
   BLEDevice::setSecurityCallbacks(new NMSVESecurity());
   BLESecurity *pSecurity = new BLESecurity();
@@ -341,7 +324,6 @@ void setup() {
   pSecurity->setCapability(ESP_IO_CAP_NONE);
   pSecurity->setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
   pSecurity->setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
-#endif
 
   BLEService *pDIS = pS->createService(BLEUUID((uint16_t)0x180A));
   pDIS->createCharacteristic(BLEUUID((uint16_t)0x2A29), BLECharacteristic::PROPERTY_READ)->setValue("NMSVE");
@@ -353,9 +335,7 @@ void setup() {
     BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY | BLECharacteristic::PROPERTY_WRITE_NR
   );
   pChar->setCallbacks(new NMSVECharacteristicCB());
-#if !TEST2_PLAIN_BT
   pChar->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED | ESP_GATT_PERM_WRITE_ENCRYPTED);
-#endif
   pChar->addDescriptor(new BLE2902());
   pServ->start();
 
@@ -448,16 +428,6 @@ void handleButtons() {
   }
 }
 
-// True when nothing is waiting in the Bluetooth send queue.
-// The chip reports how many more packets it can take; the highest number
-// ever seen means "empty". If the chip reports nothing (0), this is always true.
-uint16_t bleMaxFree = 0;
-bool bleLineFree() {
-  uint16_t f = esp_ble_get_cur_sendable_packets_num(pServer->getConnId());
-  if (f > bleMaxFree) bleMaxFree = f;
-  return f >= bleMaxFree;
-}
-
 void handleRotary() {
   // Knob engine: 32 samples, pads checked between blocks (low pad latency)
   int samples[32];
@@ -476,10 +446,7 @@ void handleRotary() {
   globalVel = v < 1 ? 1 : v;
 
   // CC THROTTLING: only send when the value changed, at most every ROTARY_SEND_INTERVAL ms
-  // Send only when the Bluetooth line is free, so knob values never pile up
-  // (no catching up). Safety: after 100 ms it sends anyway.
-  if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL &&
-      (bleLineFree() || millis() - lastRotSend > 100)) {
+  if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL) {
     int act = -1;
     for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }
     if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), v);
