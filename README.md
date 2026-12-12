@@ -37,6 +37,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.5 | Clean-up: fixes menu, clock blink and knob range glitches, removes old code |
 | Noise 16.6 | Knob: no more trailing after fast turns (sends less often, always the newest value) |
 | Noise 16.7 | Knob: original speed (full processor speed, fast reading, sends every 12 ms) |
+| Noise 16.8 | Knob: sends only when Bluetooth is free, so values never pile up |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".

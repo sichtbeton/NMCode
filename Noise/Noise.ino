@@ -27,6 +27,7 @@
 #include <BLE2902.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
+#include <esp_gatt_common_api.h>
 
 // Version name, written by the cloud build (version.txt). Readable over Bluetooth.
 #if __has_include("build_info.h")
@@ -89,6 +90,7 @@ bool inMenuMode = false;
 bool menuReady = false;
 unsigned long menuTimer = 0;
 
+BLEServer *pServer = nullptr;
 BLECharacteristic *pChar;
 uint8_t packet[5] = { 0x80, 0x80, 0x00, 0x00, 0x00 };
 
@@ -319,6 +321,7 @@ void setup() {
   BLEDevice::setPower(ESP_PWR_LVL_P9); 
   
   BLEServer *pS = BLEDevice::createServer();
+  pServer = pS;
   pS->setCallbacks(new NMSVEServerCB());
   
   BLEDevice::setEncryptionLevel(ESP_BLE_SEC_ENCRYPT);
@@ -432,6 +435,16 @@ void handleButtons() {
   }
 }
 
+// True when nothing is waiting in the Bluetooth send queue.
+// The chip reports how many more packets it can take; the highest number
+// ever seen means "empty". If the chip reports nothing (0), this is always true.
+uint16_t bleMaxFree = 0;
+bool bleLineFree() {
+  uint16_t f = esp_ble_get_cur_sendable_packets_num(pServer->getConnId());
+  if (f > bleMaxFree) bleMaxFree = f;
+  return f >= bleMaxFree;
+}
+
 void handleRotary() {
   // Knob engine: 32 samples, pads checked between blocks (low pad latency)
   int samples[32];
@@ -450,7 +463,10 @@ void handleRotary() {
   globalVel = v < 1 ? 1 : v;
 
   // CC THROTTLING: only send when the value changed, at most every ROTARY_SEND_INTERVAL ms
-  if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL) {
+  // Send only when the Bluetooth line is free, so knob values never pile up
+  // (no catching up). Safety: after 100 ms it sends anyway.
+  if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL &&
+      (bleLineFree() || millis() - lastRotSend > 100)) {
     int act = -1;
     for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }
     if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), v);

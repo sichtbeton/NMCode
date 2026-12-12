@@ -1,2 +1,2 @@
-16.7
-Knob: original speed (full processor speed, fast reading, sends every 12 ms)
+16.8
+Knob: sends only when Bluetooth is free, so values never pile up
