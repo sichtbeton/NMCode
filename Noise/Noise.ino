@@ -37,7 +37,7 @@
 #endif
 
 // --- TUNING ---
-const uint8_t ROTARY_SEND_INTERVAL = 8;  // knob CC at most every 8 ms
+const uint8_t ROTARY_SEND_INTERVAL = 25; // knob CC at most every 25 ms (faster fills the Bluetooth queue = lag)
 const uint8_t PAD_DEBOUNCE_MS = 6;       
 const uint8_t SLIDER_CHECK_INTERVAL = 40; 
 

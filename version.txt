@@ -1,2 +1,2 @@
-16.5
-Clean-up: fixes menu, clock blink and knob range glitches, removes old code
+16.6
+Knob: no more trailing after fast turns (sends less often, always the newest value)
