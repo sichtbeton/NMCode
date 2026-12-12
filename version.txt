@@ -1,2 +1,2 @@
-16.3
-Knob: less delay (sends more often, correct MIDI timing)
+16.4
+Knob: asks the iPad for a faster Bluetooth connection

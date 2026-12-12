@@ -228,6 +228,11 @@ class NMSVEServerCB : public BLEServerCallbacks {
   void onConnect(BLEServer *pS) {
     connected = true;
   }
+  // Noise 16.4: ask the iPad/iPhone for a fast connection (11.25-15 ms).
+  // If iOS says no, it simply keeps its normal speed.
+  void onConnect(BLEServer *pS, esp_ble_gatts_cb_param_t *param) {
+    pS->updateConnParams(param->connect.remote_bda, 0x09, 0x0C, 0, 200);
+  }
   void onDisconnect(BLEServer *pS) {
     connected = false;
     advertisingSlow = false; // Reset for fast discovery on next disconnect
