@@ -6,11 +6,6 @@ on:
       - "Noise/**"
       - "version.txt"
   workflow_dispatch:
-    inputs:
-      crash_test:
-        description: "Build the CRASH TEST version (only for testing rollback)"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -34,16 +29,16 @@ jobs:
       - uses: actions/checkout@v4
 
       # ---------------- Safety guards ----------------
-      - name: "Guard: update/rollback file is unchanged"
+      - name: "Guard: update mode file is unchanged"
         run: |
           expected="$(cut -d' ' -f1 .github/ota_recovery.sha256)"
           actual="$(sha256sum "$SKETCH_DIR/ota_recovery.cpp" | cut -d' ' -f1)"
           if [ "$expected" != "$actual" ]; then
-            echo "::error::ota_recovery.cpp was changed. This file keeps update mode and rollback working. Undo the change."
+            echo "::error::ota_recovery.cpp was changed. This file keeps wireless update mode working. Undo the change."
             exit 1
           fi
 
-      - name: "Guard: sketch does not touch update/rollback internals"
+      - name: "Guard: sketch does not touch update internals"
         run: |
           if grep -rnE 'verifyRollbackLater|initVariant|esp_ota_mark_app_valid|esp_ota_set_boot_partition|esp_ota_begin|Update\.' \
                --exclude=ota_recovery.cpp "$SKETCH_DIR"; then
@@ -87,19 +82,12 @@ jobs:
             echo "::error::version.txt line 2 must say what changed, e.g. 'Faster knob'"
             exit 1
           fi
-          CRASH="${{ github.event_name == 'workflow_dispatch' && inputs.crash_test || false }}"
           NAME="Noise ${VER} - ${DESC}"
           FILE="noise-${VER}"
           TAG="noise-${VER}"
-          if [ "$CRASH" = "true" ]; then
-            NAME="Noise ${VER} CRASH TEST (do not keep)"
-            FILE="noise-${VER}-CRASHTEST"
-            TAG="noise-${VER}-crashtest"
-          fi
           {
             echo "#pragma once"
             echo "#define NMSVE_BUILD \"${NAME}\""
-            if [ "$CRASH" = "true" ]; then echo "#define NMSVE_CRASH_TEST 1"; fi
           } > "$SKETCH_DIR/build_info.h"
           cat "$SKETCH_DIR/build_info.h"
           {
@@ -108,11 +96,10 @@ jobs:
             echo "name=$NAME"
             echo "file=$FILE"
             echo "tag=$TAG"
-            echo "crash=$CRASH"
           } >> "$GITHUB_OUTPUT"
 
       - name: "Check: version number not used before"
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.meta.outputs.crash != 'true'
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null; then
@@ -124,17 +111,17 @@ jobs:
       - name: Compile
         run: arduino-cli compile --fqbn "$FQBN" --warnings default --output-dir build "$SKETCH_DIR"
 
-      - name: "Check: rollback hooks are really active"
+      - name: "Check: update mode hook is really active"
         run: |
           NM="$(find ~/.arduino15/packages/esp32/tools -name xtensa-esp32-elf-nm -type f | head -1)"
           ELF="build/${SKETCH_DIR}.ino.elf"
-          for sym in verifyRollbackLater initVariant; do
+          for sym in initVariant; do
             if ! "$NM" "$ELF" | grep -qE "^[0-9a-f]+ T ${sym}$"; then
-              echo "::error::${sym} is not active (missing extern \"C\"?). Rollback/update mode would NOT work."
+              echo "::error::${sym} is not active (missing extern \"C\"?). Update mode would NOT work."
               exit 1
             fi
           done
-          echo "Rollback hooks OK"
+          echo "Update mode hook OK"
 
       - name: "Check: size fits the update slot"
         run: |
@@ -160,16 +147,14 @@ jobs:
           F="${{ steps.meta.outputs.file }}"
           mkdir -p dist
           cp "build/${SKETCH_DIR}.ino.bin" "dist/${F}-ota-update.bin"
-          if [ "${{ steps.meta.outputs.crash }}" != "true" ]; then
-            CORE="$HOME/.arduino15/packages/esp32/hardware/esp32/${CORE_VERSION}"
-            ESPTOOL="$(find ~/.arduino15/packages/esp32/tools/esptool_py -name esptool.py -type f | head -1)"
-            python "$ESPTOOL" --chip esp32 merge_bin -o "dist/${F}-factory-usb-only.bin" \
-              --flash_mode dio --flash_freq 80m --flash_size 4MB \
-              0x1000  "build/${SKETCH_DIR}.ino.bootloader.bin" \
-              0x8000  "build/${SKETCH_DIR}.ino.partitions.bin" \
-              0xe000  "${CORE}/tools/partitions/boot_app0.bin" \
-              0x10000 "build/${SKETCH_DIR}.ino.bin"
-          fi
+          CORE="$HOME/.arduino15/packages/esp32/hardware/esp32/${CORE_VERSION}"
+          ESPTOOL="$(find ~/.arduino15/packages/esp32/tools/esptool_py -name esptool.py -type f | head -1)"
+          python "$ESPTOOL" --chip esp32 merge_bin -o "dist/${F}-factory-usb-only.bin" \
+            --flash_mode dio --flash_freq 80m --flash_size 4MB \
+            0x1000  "build/${SKETCH_DIR}.ino.bootloader.bin" \
+            0x8000  "build/${SKETCH_DIR}.ino.partitions.bin" \
+            0xe000  "${CORE}/tools/partitions/boot_app0.bin" \
+            0x10000 "build/${SKETCH_DIR}.ino.bin"
           ls -l dist
 
       - uses: actions/upload-artifact@v4
@@ -186,15 +171,8 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
           F: ${{ steps.meta.outputs.file }}
         run: |
-          if [ "${{ steps.meta.outputs.crash }}" = "true" ]; then
-            gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --prerelease \
-              --title "$NAME" \
-              --notes "Only for testing rollback. Upload ${F}-ota-update.bin. It crashes after 5 seconds and the previous version must come back by itself."
-          else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --latest \
-              --title "$NAME" \
-              --notes "iPad / iPhone update: download **${F}-ota-update.bin**
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --latest \
+            --title "$NAME" \
+            --notes "iPad / iPhone update: download **${F}-ota-update.bin**
 
           Only for a USB flash with a computer: ${F}-factory-usb-only.bin"
-          fi

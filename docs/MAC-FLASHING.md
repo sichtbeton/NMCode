@@ -59,18 +59,14 @@ If connecting fails: check that TX/RX are crossed, BOOT is on GND, then unplug a
 2. Unplug the adapter and plug it in again (or touch EN to GND briefly).
 3. The controller starts as usual and shows up as **NMSVE** over Bluetooth.
 
-## 6. Before you give the Mac back: test the wireless update
+## 6. Before you give the Mac back: test one wireless update
 
-Follow the iPad steps in the main README:
-
-1. Do one normal wireless update, and confirm it with Pad 1 + Pad 4.
-2. Do the **CRASH TEST** update. The old version must come back by itself.
-
-When both work, you never need the cables again.
+Follow the iPad steps in the main README and do one wireless update.
+When the page says SUCCESS and the controller restarts and works, you never need the cables again.
 
 ## If something goes wrong: go back to Noise 14.2
 
-If Noise 15 does not work after flashing, put the original back while the Mac is still there:
+If the new version does not work after flashing, put the original back while the Mac is still there:
 
 1. **Releases** → **Noise 14.2 - original (USB restore only)** → download **`noise-14.2-factory-usb-only.bin`**.
 2. Do steps 2–5 above again with that file (Flash Address `0x0`).

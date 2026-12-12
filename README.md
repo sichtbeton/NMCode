@@ -1,6 +1,6 @@
 # NMSVE – Noise Machine (Straight Vibing Edition)
 
-Firmware for the NMSVE BLE MIDI controller, with **wireless updates from iPad or iPhone** and **automatic rollback**.
+Firmware for the NMSVE BLE MIDI controller, with **wireless updates from iPad or iPhone**.
 
 - Code: [`Noise/Noise.ino`](Noise/Noise.ino)
 - Version number: [`version.txt`](version.txt)
@@ -12,16 +12,16 @@ The finished files appear under **Releases** (right side of the repository page)
 
 ## Version numbers
 
-Every version is called **Noise** plus a number, for example **Noise 15.0 - OTA update + rollback**.
+Every version is called **Noise** plus a number, for example **Noise 16.0 - Simple updates**.
 The number and description are in [`version.txt`](version.txt):
 
 ```
-15.0
-OTA update + rollback
+16.0
+Simple updates (no rollback) + version over Bluetooth
 ```
 
-- **Bug fix or small tweak:** raise the number after the dot: 15.0 → 15.1 → 15.2 …
-- **New feature or bigger change:** next whole number: 15.x → 16.0
+- **Bug fix or small tweak:** raise the number after the dot: 16.0 → 16.1 → 16.2 …
+- **New feature or bigger change:** next whole number: 16.x → 17.0
 - Line 2 says in plain words what changed.
 - **Every change needs a new number.** If you forget, the build stops with a message telling you to change it.
 
@@ -29,6 +29,11 @@ OTA update + rollback
 |---|---|
 | Noise 14.2 | Original starting point. USB restore file on the Releases page (no wireless update) |
 | Noise 15.0 | Wireless update + rollback (Noise 14.2 code unchanged) |
+| Noise 16.0 | Simpler: every update is kept, no confirming. Version readable over Bluetooth |
+
+**Which version is on the controller?**
+- In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
+- Over Bluetooth (from 16.0): a free app like **nRF Connect** or **LightBlue** → NMSVE → Device Information → **Model Number**.
 
 ## Update from the iPad or iPhone
 
@@ -38,45 +43,31 @@ OTA update + rollback
    Download **`noise-<number>-ota-update.bin`** (NOT the "factory-usb-only" file). It goes to Files → Downloads.
    If there is no new release, open the **Actions** tab: a red ✗ means the build failed, and tapping it shows why.
 3. **Start update mode:** switch the controller off. Hold **Pad 1 + Pad 4** and switch it on.
-   Keep holding for 2 seconds, until all LEDs flash 3 times. The blue LED then blinks slowly.
+   Keep holding for 2 seconds, until the blue and green LEDs flash 3 times. The blue LED then blinks slowly.
 4. **Connect:** Settings → Wi-Fi → **NMSVE-Update**, password **`jensjens`**.
    "No Internet Connection" is normal.
 5. **Upload:** in Safari, type **`http://192.168.4.1`**, choose the file, tap **Upload**.
-   Green LED = done. The controller restarts with the new version.
-6. **Test it, then keep it:** after at least 15 seconds, hold **Pad 1 + Pad 4 for 3 seconds**.
-   The red LED flashes and stops blinking. **The new version is now kept.**
-   - If something is wrong: **just switch it off and on.** The old version comes back.
-   - If you never confirm, the old version also comes back the next time you switch on.
+   Green LED = done. The controller restarts with the new version. **That's it.**
 
-## LEDs
+## LEDs in update mode
 
 | What you see | Meaning |
 |---|---|
-| Red LED blinking slowly (normal use) | New version not confirmed yet. Hold Pad 1 + Pad 4 for 3 s to keep it |
-| Blue blinking slowly (update mode) | Ready, waiting for upload |
+| Blue blinking slowly | Ready, waiting for upload |
 | Blue blinking fast | Uploading |
 | Green on | Upload worked, restarting |
-| Red blinking fast | Upload failed, nothing changed. Reload the page and try again |
+| Blue and green flashing in turn | Upload failed, nothing changed. Reload the page and try again |
 
 ## Going back to an older version
 
-In update mode, the page has a **"Go back to previous version"** button (when one exists).
-Afterwards, confirm it with Pad 1 + Pad 4 just like a new version.
-Only one previous version is kept.
+Every version stays on the **Releases** page. Download the older version's `…-ota-update.bin`
+and upload it the same way.
 
 ## Rules (so nothing breaks)
 
-- **Never edit `Noise/ota_recovery.cpp`.** It runs update mode and rollback.
-  The build refuses to run if it changes.
-- Only confirm a version after you have tested it.
+- **Never edit `Noise/ota_recovery.cpp`.** It runs update mode. The build refuses to run if it changes.
 - If update mode itself ever stops working, only a computer can fix the controller.
-
-## Testing rollback (do this once, while you still have the Mac)
-
-1. GitHub → **Actions** → **Build firmware** → **Run workflow** → tick **CRASH TEST** → Run.
-2. Upload the **CRASH TEST** release file as usual (steps 3–5).
-3. It crashes after about 5 seconds and must come back with the old version by itself.
-   Check in update mode: "Running now" shows the old version number.
+- If a new version is broken but update mode still works: upload an older or fixed version.
 
 ## Controls
 
@@ -89,8 +80,8 @@ Only one previous version is kept.
 ## Technical facts
 
 - ESP32 Arduino core 2.0.17, ESP32 Dev Module, CPU 80 MHz, flash DIO 80 MHz.
-- Partition scheme: Minimal SPIFFS (two 1.9 MB app slots, for updates and rollback).
-- Update mode and rollback live in `Noise/ota_recovery.cpp`, through the core hooks `initVariant()` and
-  `verifyRollbackLater()`. `Noise.ino` is the unchanged Noise 14.2 code.
-- The Bluetooth device info still reports "v14.2-REFINED" (set inside `Noise.ino`, left untouched on purpose).
+- Partition scheme: Minimal SPIFFS (two 1.9 MB app slots, needed for wireless updates).
+- Update mode lives in `Noise/ota_recovery.cpp`, through the core hook `initVariant()` (runs before `setup()`).
+- `Noise.ino` is the Noise 14.2 code; the only change is that the Bluetooth Device Information field
+  (Model Number, 0x2A24) now reports the version name instead of "v14.2-REFINED".
 - Originally based on [thisisnoiseinc/NMCode](https://github.com/thisisnoiseinc/NMCode) and neilbags' BLE MIDI example.

@@ -89,6 +89,14 @@
 #include <Preferences.h>
 #include <esp_task_wdt.h>
 
+// Version name, written by the cloud build (version.txt). Readable over Bluetooth.
+#if __has_include("build_info.h")
+#include "build_info.h"
+#endif
+#ifndef NMSVE_BUILD
+#define NMSVE_BUILD "local-build"
+#endif
+
 #define DEBUG_MODE false
 
 // --- TUNING-ZENTRALE ---
@@ -315,7 +323,7 @@ void setup() {
 
   BLEService *pDIS = pS->createService(BLEUUID((uint16_t)0x180A));
   pDIS->createCharacteristic(BLEUUID((uint16_t)0x2A29), BLECharacteristic::PROPERTY_READ)->setValue("NMSVE");
-  pDIS->createCharacteristic(BLEUUID((uint16_t)0x2A24), BLECharacteristic::PROPERTY_READ)->setValue("v14.2-REFINED");
+  pDIS->createCharacteristic(BLEUUID((uint16_t)0x2A24), BLECharacteristic::PROPERTY_READ)->setValue(NMSVE_BUILD);
   pDIS->start();
 
   BLEService *pServ = pS->createService(SERVICE_UUID);

@@ -1,2 +1,2 @@
-15.0
-OTA update + rollback
+16.0
+Simple updates (no rollback) + version over Bluetooth
