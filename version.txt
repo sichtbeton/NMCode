@@ -1,2 +1,2 @@
-16.11
-Knob: back to 16.9, with 0 and 127 reached 10% before each end
+17.0
+Clean slate: stable base. Less battery while waiting, quick reconnect after a dropout, tidy-up

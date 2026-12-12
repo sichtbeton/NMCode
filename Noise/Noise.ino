@@ -37,7 +37,7 @@
 #endif
 
 // --- TUNING ---
-const uint8_t ROTARY_SEND_INTERVAL = 12; // knob CC at most every 12 ms (like the original)
+const uint8_t ROTARY_SEND_INTERVAL = 12; // knob CC at most every 12 ms
 const uint8_t PAD_DEBOUNCE_MS = 6;       
 const uint8_t SLIDER_CHECK_INTERVAL = 40; 
 
@@ -68,7 +68,7 @@ float knobPos = -1.0f;            // knob position (raw ADC steps)
 uint8_t knobMidi = 0;             // current knob value 0..127
 
 uint8_t nON, nOFF, sCC;
-bool connected = false;
+volatile bool connected = false;      // set by the Bluetooth task, read by loop()
 
 unsigned long lastRotSend = 0;
 unsigned long lastSliderCheck = 0;
@@ -81,9 +81,11 @@ uint8_t padOffNote[NUM_PADS] = { 0 };
 uint8_t padOffStat[NUM_PADS] = { 0 };
 unsigned long padDebounce[NUM_PADS] = { 0 };
 
-// --- HARDENING STATE ---
-unsigned long bootTime = 0;
-bool advertisingSlow = false;
+// --- ADVERTISING ---
+// Fast for 30 s after switching on or after a disconnect (quick reconnect),
+// then slow to save battery.
+volatile unsigned long advStart = 0;
+volatile bool advertisingSlow = false;
 
 bool inMenuMode = false;
 bool menuReady = false;
@@ -94,8 +96,8 @@ uint8_t packet[5] = { 0x80, 0x80, 0x00, 0x00, 0x00 };
 
 // --- MIDI CLOCK SYNC ---
 uint8_t clockCount = 0;
-unsigned long lastClockBlink = 0;
-bool clockBlinkState = false;
+volatile unsigned long lastClockBlink = 0;
+volatile bool clockBlinkState = false;
 
 // --- KNOB ENGINE ---
 // Trimmed mean: sort the samples, average the middle half. Removes ADC spikes.
@@ -166,14 +168,17 @@ class NMSVEServerCB : public BLEServerCallbacks {
   }
   void onDisconnect(BLEServer *pS) {
     connected = false;
-    advertisingSlow = false; // Reset for fast discovery on next disconnect
-    pS->getAdvertising()->start(); 
+    BLEAdvertising *pAdv = pS->getAdvertising();
+    pAdv->setMinInterval(0x20); pAdv->setMaxInterval(0x40);  // fast again
+    advStart = millis();
+    advertisingSlow = false;
+    pAdv->start();
   }
 };
 
 void handleSmartAdvertising() {
   if (connected || advertisingSlow) return;
-  if (millis() - bootTime > 30000) {
+  if (millis() - advStart > 30000) {
     BLEAdvertising *pAdv = BLEDevice::getAdvertising();
     pAdv->stop();
     pAdv->setMinInterval(0x320); // ~500ms
@@ -262,7 +267,7 @@ void runCalibration() {
 
 void setup() {
   delay(500);
-  setCpuFrequencyMhz(240);  // full speed, like the original (Bluetooth keeps up with the knob)
+  setCpuFrequencyMhz(240);  // full speed: fastest knob response
   esp_task_wdt_init(5, true);
   esp_task_wdt_add(NULL);
 
@@ -297,9 +302,13 @@ void setup() {
     }
   }
 
+  // Remove knob settings left over from older versions (other scales, unused)
+  const char *oldKeys[] = { "min", "max", "kmin", "kmax", "vmin", "vmax" };
+  for (const char *k : oldKeys) if (prefs.isKey(k)) prefs.remove(k);
+
   midiCh = prefs.getUChar("ch", 1);
   z4cc = prefs.getBool("z4cc", false);
-  kMin = prefs.getInt("rmin", 250);   // raw-scale range (older "kmin"/"kmax" were millivolts)
+  kMin = prefs.getInt("rmin", 250);   // knob range, raw ADC steps
   kMax = prefs.getInt("rmax", 3850);
   if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
   savedMin = kMin; savedMax = kMax;
@@ -308,7 +317,7 @@ void setup() {
   nOFF = 0x80 + (midiCh - 1);
   sCC = 0xB0 + (midiCh - 1);
 
-  bootTime = millis();
+  advStart = millis();
 
   BLEDevice::init("NMSVE");
   BLEDevice::setPower(ESP_PWR_LVL_P9); 
@@ -359,6 +368,7 @@ void loop() {
   if (!connected) {
     handleSmartAdvertising();
     digitalWrite(LED_BLUE, (millis() / 1000) % 2);
+    delay(20);  // nothing to do while waiting: save battery
   } else {
     if (!inMenuMode) {
       if (clockBlinkState) {
@@ -374,7 +384,7 @@ void loop() {
     } else {
       handleMenuMode();
     }
-    delay(1); // short breather (was 5 ms)
+    delay(1);   // short breather
   }
 }
 
@@ -392,7 +402,7 @@ void handleButtons() {
   bool changed[NUM_PADS] = { false };
   uint8_t nextStates[NUM_PADS];
 
-  // 1. Scan all pads for state changes
+  // 1. Scan all pads for changes (debounced)
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     nextStates[i] = readPad(i);
     if (millis() - padDebounce[i] > PAD_DEBOUNCE_MS) {
@@ -403,8 +413,7 @@ void handleButtons() {
     }
   }
 
-  // 2. PRIORITY: Process all RELEASES first (Note Offs)
-  // This ensures Note Offs always get priority access to the BLE buffer
+  // 2. Releases first (note offs), so no note can hang
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     if (changed[i] && nextStates[i] == LOW) {
       sendMidi(padOffStat[i], padOffNote[i], 0);
@@ -412,7 +421,7 @@ void handleButtons() {
     }
   }
 
-  // 3. Process all PRESSES (Note Ons)
+  // 3. Presses (note ons)
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     if (changed[i] && nextStates[i] == HIGH) {
       if (currentZone == 3 && z4cc) {
@@ -434,7 +443,7 @@ void handleRotary() {
   int n = 0;
   for (int block = 0; block < 4; block++) {
     for (int i = 0; i < 8; i++) {
-      samples[n++] = analogRead(PIN_ROTARY);  // fast raw read, like the original
+      samples[n++] = analogRead(PIN_ROTARY);  // fast raw read
       delayMicroseconds(20);
     }
     handleButtons();
@@ -445,7 +454,7 @@ void handleRotary() {
   uint8_t v = knobMidi;
   globalVel = v < 1 ? 1 : v;
 
-  // CC THROTTLING: only send when the value changed, at most every ROTARY_SEND_INTERVAL ms
+  // Send only when the value changed, at most every ROTARY_SEND_INTERVAL ms
   if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL) {
     int act = -1;
     for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }

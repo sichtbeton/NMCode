@@ -44,6 +44,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.9 | Solid base: pairing + auto reconnect, simple Bluetooth, knob reaches 0 and 127 sooner |
 | Noise 16.10 | Knob: factory correction (felt worse, replaced by 16.11) |
 | Noise 16.11 | Knob: back to 16.9, with 0 and 127 reached 10% before each end |
+| **Noise 17.0** | **Clean slate: stable base.** Less battery while waiting, quick reconnect after a dropout, tidy-up |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
