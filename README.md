@@ -30,6 +30,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 14.2 | Original starting point. USB restore file on the Releases page (no wireless update) |
 | Noise 15.0 | Wireless update + rollback (Noise 14.2 code unchanged) |
 | Noise 16.0 | Simpler: every update is kept, no confirming. Version readable over Bluetooth |
+| Noise 16.1 | Knob: faster, reaches both ends, steady when still, no more recalibrating |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
@@ -72,7 +73,9 @@ and upload it the same way.
 ## Controls
 
 - **Slider:** 4 zones = octaves 1–4 (top zone = CC mode if Z4CC is on).
-- **Knob:** velocity; while a pad is held, CC 50–61 for that pad.
+- **Knob:** CC 100 and velocity; while a pad is held, CC for that pad.
+  From 16.1 it adjusts its range by itself: turn it once fully left and right after switching on.
+  Calibration (Pad 9) is optional.
 - **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = knob calibration (15 s) · Pad 12 = toggle Z4CC ·
   **Pad 1 + Pad 4 (2 s) = update mode**
 - **Hold 4 corners for 3 s:** menu (channel, calibration, Z4CC).

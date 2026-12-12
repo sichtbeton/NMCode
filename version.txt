@@ -1,2 +1,2 @@
-16.0
-Simple updates (no rollback) + version over Bluetooth
+16.1
+Knob: faster, reaches both ends, no more recalibrating

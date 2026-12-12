@@ -128,6 +128,11 @@ bool z4cc = false;
 float rotFactor = 0.0;
 float filteredRotary = -1.0;
 
+// --- KNOB ENGINE (Noise 16.1) ---
+int kMinMv = 200, kMaxMv = 3000;  // knob range in millivolts (calibrated, and widened automatically)
+float knobMv = -1.0f;             // smoothed knob position (mV)
+uint8_t knobMidi = 0;             // current knob value 0..127
+
 uint8_t nON, nOFF, sCC;
 bool connected = false;
 
@@ -164,6 +169,45 @@ int linearizeADC(int raw) {
   if (raw < 100) return map(raw, 0, 100, 0, 150);       
   if (raw > 3200) return map(raw, 3200, 4095, 3100, 4095); 
   return map(raw, 100, 3200, 150, 3100);               
+}
+
+// --- KNOB ENGINE (Noise 16.1) ---
+// Trimmed mean: sort the samples, average the middle half. Removes ADC spikes.
+int trimmedMean(int *s, int n) {
+  for (int i = 1; i < n; i++) {
+    int v = s[i], j = i - 1;
+    while (j >= 0 && s[j] > v) { s[j + 1] = s[j]; j--; }
+    s[j + 1] = v;
+  }
+  long sum = 0;
+  int a = n / 4, b = n - n / 4;
+  for (int i = a; i < b; i++) sum += s[i];
+  return (int)(sum / (b - a));
+}
+
+// One knob reading (mV) -> smoothed position -> knobMidi (0..127)
+void updateKnob(int mv) {
+  // Range widens by itself if the knob goes further than the stored ends
+  if (mv < kMinMv) kMinMv = mv;
+  if (mv > kMaxMv) kMaxMv = mv;
+
+  // Fast when turning, calm when still
+  if (knobMv < 0) knobMv = (float)mv;
+  float d = fabsf((float)mv - knobMv);
+  float a = d > 60.0f ? 0.6f : (d > 20.0f ? 0.35f : 0.15f);
+  knobMv += a * ((float)mv - knobMv);
+
+  // Small zones at both ends so 0 and 127 are always reachable
+  float x = (knobMv - (float)kMinMv) / (float)(kMaxMv - kMinMv);
+  x = (x - 0.02f) / 0.96f;
+  if (x < 0.0f) x = 0.0f;
+  if (x > 1.0f) x = 1.0f;
+  float t = x * 127.0f;
+
+  // Hysteresis: only change when clearly past the next step (no flicker)
+  if (t > knobMidi + 0.7f || t < knobMidi - 0.7f) knobMidi = (uint8_t)lroundf(t);
+  if (t >= 126.5f) knobMidi = 127;
+  if (t <= 0.5f) knobMidi = 0;
 }
 
 // --- BLE CALLBACKS ---
@@ -239,20 +283,24 @@ void triggerPanic() {
 }
 
 void runCalibration() {
-  int tMin = 4095, tMax = 0;
+  // Noise 16.1: spike-free readings (trimmed mean), stored in millivolts
+  int tMin = 10000, tMax = 0;
+  int s[16];
   unsigned long start = millis();
   while (millis() - start < 15000) {
     esp_task_wdt_reset();
     digitalWrite(LED_BLUE, (millis() / 50) % 2);
-    int v = analogRead(PIN_ROTARY);
+    for (int i = 0; i < 16; i++) { s[i] = analogReadMilliVolts(PIN_ROTARY); delayMicroseconds(100); }
+    int v = trimmedMean(s, 16);
     if (v < tMin) tMin = v;
     if (v > tMax) tMax = v;
     delay(5);
   }
-  rMin = tMin + 30; rMax = tMax - 30; 
-  if (rMax <= rMin) { rMin = 0; rMax = 4095; }
-  rotFactor = 128.0f / (float)(rMax - rMin); 
-  prefs.putInt("min", rMin); prefs.putInt("max", rMax);
+  int m = (tMax - tMin) / 66;  // 1.5% inward at both ends
+  kMinMv = tMin + m; kMaxMv = tMax - m;
+  if (kMaxMv - kMinMv < 500) { kMinMv = 200; kMaxMv = 3000; }
+  prefs.putInt("kmin", kMinMv); prefs.putInt("kmax", kMaxMv);
+  knobMv = -1.0f;
   digitalWrite(LED_BLUE, LOW);
 }
 
@@ -299,6 +347,9 @@ void setup() {
   z4cc = prefs.getBool("z4cc", false);
   if (rMax <= rMin) { rMin = 0; rMax = 4095; }
   rotFactor = 128.0f / (float)(rMax - rMin);
+  kMinMv = prefs.getInt("kmin", 200);
+  kMaxMv = prefs.getInt("kmax", 3000);
+  if (kMaxMv - kMinMv < 500) { kMinMv = 200; kMaxMv = 3000; }
 
   nON = 0x90 + (midiCh - 1);
   nOFF = 0x80 + (midiCh - 1);
@@ -415,13 +466,8 @@ void handleButtons() {
         padOffStat[i] = sCC; padOffNote[i] = 101 + i;
         sendMidi(sCC, 101 + i, 127);
       } else {
-        // DIRECT VELOCITY SNAP: Capture fresh linearized velocity at moment of impact
-        int snapRaw = analogRead(PIN_ROTARY);
-        snapRaw = linearizeADC(snapRaw);
-        int v = constrain(snapRaw, rMin, rMax);
-        uint8_t vel = (uint8_t)((v - rMin) * rotFactor);
-        if (vel > 127) vel = 127;
-        if (vel < 1) vel = 1;
+        // Noise 16.1: velocity = current knob value (same smooth engine as the CC)
+        uint8_t vel = globalVel;
 
         padOffStat[i] = nOFF; padOffNote[i] = 36 + (currentZone * 12) + i;
         sendMidi(nON, padOffNote[i], vel);
@@ -432,68 +478,28 @@ void handleButtons() {
 }
 
 void handleRotary() {
-  static bool isMoving = false;
-  static unsigned long stabilityTimer = 0;
-  
-  int rawSum = 0;
-  
-  // INTERLEAVED SAMPLING: 4 blocks of 8 samples to eliminate button latency
+  // Noise 16.1 knob engine: 32 samples, pads checked between blocks (low pad latency)
+  int samples[32];
+  int n = 0;
   for (int block = 0; block < 4; block++) {
-    // VELOCITY UNLOCKED: Update globalVel at the start of every block for instant capture
-    int snappyRaw = analogRead(PIN_ROTARY);
-    int tempVal = constrain(snappyRaw, rMin, rMax);
-    uint8_t currentMidi = (uint8_t)((tempVal - rMin) * rotFactor);
-    if (currentMidi > 127) currentMidi = 127;
-    if (currentMidi < 1) currentMidi = 1;
-    globalVel = currentMidi; 
-
     for (int i = 0; i < 8; i++) {
-      rawSum += analogRead(PIN_ROTARY);
-      delayMicroseconds(100); // ADC SETTLE TIME: 100us for ultra-stable readings
+      samples[n++] = analogReadMilliVolts(PIN_ROTARY);
+      delayMicroseconds(100);
     }
-    handleButtons(); // Check pads every ~800us during knob scan
+    handleButtons();
   }
+  updateKnob(trimmedMean(samples, n));
 
-  int raw = rawSum >> 5;
-  raw = linearizeADC(raw);
+  uint8_t v = knobMidi;
+  globalVel = v < 1 ? 1 : v;
 
-  int diff = abs(raw - lastRawValue);
-  // ... rest of handleRotary ...
-  if (!isMoving) {
-    if (diff > 25) {
-      isMoving = true;
-      stabilityTimer = millis();
-    } else {
-      return; 
-    }
-  }
-
-  if (filteredRotary < 0) filteredRotary = (float)raw;
-  filteredRotary = (0.2f * (float)raw) + (0.8f * filteredRotary);
-  
-  if (millis() - lastRotSend > ROTARY_SEND_INTERVAL) {
-    int val = (int)(filteredRotary + 0.5f);
-    val = constrain(val, rMin, rMax);
-    
-    uint8_t midiVal = (uint8_t)((val - rMin) * rotFactor);
-    if (midiVal > 127) midiVal = 127;
-
-    if (diff < 10) {
-      if (millis() - stabilityTimer > 300) {
-        isMoving = false; 
-      }
-    } else {
-      stabilityTimer = millis(); 
-    }
-
-    // CC THROTTLING: Only send if the integer MIDI value has changed
-    if (midiVal != lastMidiValue) {
-      int act = -1;
-      for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }
-      if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), midiVal);
-      else { sendMidi(sCC, 100, midiVal); }
-      lastMidiValue = midiVal; lastRawValue = val; lastRotSend = millis();
-    }
+  // CC THROTTLING: only send when the value changed, at most every ROTARY_SEND_INTERVAL ms
+  if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL) {
+    int act = -1;
+    for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }
+    if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), v);
+    else sendMidi(sCC, 100, v);
+    lastMidiValue = v; lastRotSend = millis();
   }
 }
 
