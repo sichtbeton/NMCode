@@ -4,17 +4,21 @@
  * Version name and change list: version.txt and README.md (built by GitHub Actions)
  * =========================================================================================
  * PLAYING
+ * NORMAL MODE
  * - 12 pads send notes. Slider = 4 zones (octaves 1-4). Green LED on in zones 1 and 3.
- *   Top zone sends CC 101-112 instead (if Z4CC is on).
  * - Knob = velocity for all pads and CC 100. While a pad is held: CC 50 + pad + zone*12.
+ * CC MODE (green LED steadily on)
+ * - Pads = CC 101-112, momentary (127 on press, 0 on release).
+ * - Slider = CC 113 (0-127). Knob = CC 100. While a pad is held: knob = CC 50 + pad.
  * - Blue LED: blinking = not connected, on = connected (short blink every beat of MIDI clock).
  *
  * SETTINGS (hold while switching on)
- * - Pad 1-8 = MIDI channel 1-8 · Pad 9 = knob calibration (15 s, optional) · Pad 12 = Z4CC on/off
+ * - Pad 1-8 = MIDI channel 1-8 · Pad 9 = knob calibration (15 s, optional) · Pad 12 = CC mode on/off
+ * - All settings are stored and survive power-off and updates.
  * - Pad 1 + Pad 4 (2 s) = update mode (Wi-Fi "NMSVE-Update", see ota_recovery.cpp)
  *
  * MENU (hold the 4 corner pads for 3 s while connected)
- * - All notes off, then: Pad 1-8 = channel, Pad 9 = calibration, Pad 12 = Z4CC.
+ * - All notes off, then: Pad 1-8 = channel, Pad 9 = calibration, Pad 12 = CC mode on/off.
  *
  * PINS
  * - Slider 36 · Knob 39 · LEDs blue 14, green 4
@@ -60,12 +64,8 @@ const uint8_t PAD_PINS[NUM_PADS] = { 16, 17, 18, 21, 19, 25, 22, 23, 27, 26, 35,
 
 Preferences prefs;
 uint8_t midiCh = 1;
-bool z4cc = false;
+bool ccMode = false;                  // CC mode on/off (stored as "ccmode")
 
-// --- KNOB STATE ---
-int kMin = 250, kMax = 3850;      // knob range in raw ADC steps 0..4095 (calibrated, and widened automatically)
-float knobPos = -1.0f;            // knob position (raw ADC steps)
-uint8_t knobMidi = 0;             // current knob value 0..127
 
 uint8_t nON, nOFF, sCC;
 volatile bool connected = false;      // set by the Bluetooth task, read by loop()
@@ -113,53 +113,74 @@ int trimmedMean(int *s, int n) {
   return (int)(sum / (b - a));
 }
 
-// One knob reading (raw 0..4095) -> position -> knobMidi (0..127)
-// "Dead band" follower: the value follows the knob at once (no catching up);
-// tiny jitter inside the dead band is ignored.
-const float KNOB_DEADBAND = 14.0f;      // in ADC steps; small = reactive (a little jitter is OK)
-const float KNOB_END_LOW = 0.10f;      // last 10% at the bottom always gives 0
-const float KNOB_END_HIGH = 0.10f;     // last 10% at the top always gives 127 (the knob creeps at the ends)
-int savedMin = 0, savedMax = 0;        // range as last stored in memory
-unsigned long lastRangeSave = 0;
-unsigned long outOfRangeSince = 0;     // when the knob went beyond the known range (0 = it is not)
+// A "fader" (knob or slider): raw reading 0..4095 -> position -> value 0..127.
+// "Dead band" follower: the value follows at once (no catching up);
+// tiny jitter inside the dead band is ignored. The range learns itself and is stored.
+const float FADER_DEADBAND = 14.0f;     // in ADC steps; small = reactive (a little jitter is OK)
 
-void updateKnob(int raw) {
-  if (knobPos < 0) knobPos = (float)raw;
-  if (raw > knobPos + KNOB_DEADBAND) knobPos = (float)raw - KNOB_DEADBAND;
-  else if (raw < knobPos - KNOB_DEADBAND) knobPos = (float)raw + KNOB_DEADBAND;
+struct Fader {
+  const char *keyMin, *keyMax;          // where the range is stored
+  float endLow, endHigh;                // part of the travel at each end that always gives 0 / 127
+  int kMin = 250, kMax = 3850;          // range in raw ADC steps (widened automatically)
+  float pos = -1.0f;                    // position (raw ADC steps)
+  uint8_t midi = 0;                     // current value 0..127
+  int savedMin = 0, savedMax = 0;       // range as last stored
+  unsigned long lastSave = 0, outSince = 0;
 
-  // Range widens by itself if the knob stays beyond the known ends (~0.2 s),
-  // so a single glitch can never stretch it
-  int p = (int)knobPos;
-  if (p < kMin || p > kMax) {
-    if (outOfRangeSince == 0) outOfRangeSince = millis() | 1;
-    else if (millis() - outOfRangeSince > 200) {
-      if (p < kMin) kMin = p;
-      if (p > kMax) kMax = p;
-      outOfRangeSince = 0;
-    }
-  } else outOfRangeSince = 0;
+  Fader(const char *a, const char *b, float lo, float hi) : keyMin(a), keyMax(b), endLow(lo), endHigh(hi) {}
 
-  float x = (knobPos - (float)kMin) / (float)(kMax - kMin);
-  x = (x - KNOB_END_LOW) / (1.0f - KNOB_END_LOW - KNOB_END_HIGH);
-  if (x < 0.0f) x = 0.0f;
-  if (x > 1.0f) x = 1.0f;
-  float t = x * 127.0f;
+  void setRange(int lo, int hi) {
+    kMin = lo; kMax = hi;
+    if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
+    savedMin = kMin; savedMax = kMax;
+  }
+  void load() { setRange(prefs.getInt(keyMin, 250), prefs.getInt(keyMax, 3850)); }
+  void store() { prefs.putInt(keyMin, kMin); prefs.putInt(keyMax, kMax); savedMin = kMin; savedMax = kMax; }
 
-  // Hysteresis: only change when clearly past the next step (no flicker)
-  if (t > knobMidi + 0.6f || t < knobMidi - 0.6f) knobMidi = (uint8_t)lroundf(t);
-  if (t >= 126.5f) knobMidi = 127;
-  if (t <= 0.5f) knobMidi = 0;
-}
+  void update(int raw) {
+    if (pos < 0) pos = (float)raw;
+    if (raw > pos + FADER_DEADBAND) pos = (float)raw - FADER_DEADBAND;
+    else if (raw < pos - FADER_DEADBAND) pos = (float)raw + FADER_DEADBAND;
 
-// Remember a widened range after power-off (rare write, at most every 30 s)
-void saveKnobRangeIfWider() {
-  if (millis() - lastRangeSave < 30000) return;
-  if (kMin > savedMin - 20 && kMax < savedMax + 20) return;
-  prefs.putInt("rmin", kMin); prefs.putInt("rmax", kMax);
-  savedMin = kMin; savedMax = kMax;
-  lastRangeSave = millis();
-}
+    // Range widens by itself if it stays beyond the known ends (~0.2 s),
+    // so a single glitch can never stretch it
+    int p = (int)pos;
+    if (p < kMin || p > kMax) {
+      if (outSince == 0) outSince = millis() | 1;
+      else if (millis() - outSince > 200) {
+        if (p < kMin) kMin = p;
+        if (p > kMax) kMax = p;
+        outSince = 0;
+      }
+    } else outSince = 0;
+
+    float x = (pos - (float)kMin) / (float)(kMax - kMin);
+    x = (x - endLow) / (1.0f - endLow - endHigh);
+    if (x < 0.0f) x = 0.0f;
+    if (x > 1.0f) x = 1.0f;
+    float t = x * 127.0f;
+
+    // Hysteresis: only change when clearly past the next step (no flicker)
+    if (t > midi + 0.6f || t < midi - 0.6f) midi = (uint8_t)lroundf(t);
+    if (t >= 126.5f) midi = 127;
+    if (t <= 0.5f) midi = 0;
+  }
+
+  // Remember a widened range after power-off (rare write, at most every 30 s)
+  void saveIfWider() {
+    if (millis() - lastSave < 30000) return;
+    if (kMin > savedMin - 20 && kMax < savedMax + 20) return;
+    store();
+    lastSave = millis();
+  }
+};
+
+// Knob: 0 / 127 reached 10% before each end (the knob creeps at its ends)
+Fader knob("rmin", "rmax", 0.10f, 0.10f);
+// Slider in CC mode: small 3% end zones
+Fader slider("smin", "smax", 0.03f, 0.03f);
+uint8_t lastSliderValue = 255;
+unsigned long lastSliderSend = 0;
 
 // --- BLE CALLBACKS ---
 class NMSVEServerCB : public BLEServerCallbacks {
@@ -257,11 +278,9 @@ void runCalibration() {
     delay(5);
   }
   int m = (tMax - tMin) / 66;  // 1.5% inward at both ends
-  kMin = tMin + m; kMax = tMax - m;
-  if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
-  prefs.putInt("rmin", kMin); prefs.putInt("rmax", kMax);
-  savedMin = kMin; savedMax = kMax;
-  knobPos = -1.0f;
+  knob.setRange(tMin + m, tMax - m);
+  knob.store();
+  knob.pos = -1.0f;
   digitalWrite(LED_BLUE, LOW);
 }
 
@@ -287,9 +306,9 @@ void setup() {
   if (readPad(8) == HIGH) {
     runCalibration();
   } else if (readPad(11) == HIGH) {
-    z4cc = !prefs.getBool("z4cc", false);
-    prefs.putBool("z4cc", z4cc);
-    for (int i = 0; i < (z4cc ? 4 : 2); i++) {
+    ccMode = !prefs.getBool("ccmode", false);
+    prefs.putBool("ccmode", ccMode);
+    for (int i = 0; i < (ccMode ? 4 : 2); i++) {
       digitalWrite(LED_GREEN, HIGH); delay(150); digitalWrite(LED_GREEN, LOW); delay(150);
     }
   } else {
@@ -303,15 +322,13 @@ void setup() {
   }
 
   // Remove knob settings left over from older versions (other scales, unused)
-  const char *oldKeys[] = { "min", "max", "kmin", "kmax", "vmin", "vmax" };
+  const char *oldKeys[] = { "min", "max", "kmin", "kmax", "vmin", "vmax", "z4cc" };
   for (const char *k : oldKeys) if (prefs.isKey(k)) prefs.remove(k);
 
   midiCh = prefs.getUChar("ch", 1);
-  z4cc = prefs.getBool("z4cc", false);
-  kMin = prefs.getInt("rmin", 250);   // knob range, raw ADC steps
-  kMax = prefs.getInt("rmax", 3850);
-  if (kMax - kMin < 600) { kMin = 250; kMax = 3850; }
-  savedMin = kMin; savedMax = kMax;
+  ccMode = prefs.getBool("ccmode", false);
+  knob.load();
+  slider.load();
 
   nON = 0x90 + (midiCh - 1);
   nOFF = 0x80 + (midiCh - 1);
@@ -389,7 +406,10 @@ void loop() {
 }
 
 void handleButtons() {
-  if (millis() - lastSliderCheck > SLIDER_CHECK_INTERVAL) {
+  if (ccMode) {
+    currentZone = 0;                    // no octave zones in CC mode
+    digitalWrite(LED_GREEN, HIGH);      // green steadily on = CC mode
+  } else if (millis() - lastSliderCheck > SLIDER_CHECK_INTERVAL) {
     int pot = analogRead(PIN_SLIDER);
     if (pot < SLIDER_Z0_MAX) currentZone = 0;
     else if (pot > SLIDER_Z1_MIN && pot < SLIDER_Z1_MAX) currentZone = 1;
@@ -424,7 +444,8 @@ void handleButtons() {
   // 3. Presses (note ons)
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     if (changed[i] && nextStates[i] == HIGH) {
-      if (currentZone == 3 && z4cc) {
+      if (ccMode) {
+        // CC mode: momentary CC 101-112 (127 now, 0 on release)
         padOffStat[i] = sCC; padOffNote[i] = 101 + i;
         sendMidi(sCC, 101 + i, 127);
       } else {
@@ -448,10 +469,12 @@ void handleRotary() {
     }
     handleButtons();
   }
-  updateKnob(trimmedMean(samples, n));
-  if (knobMidi == lastMidiValue) saveKnobRangeIfWider();  // only while the knob rests
+  knob.update(trimmedMean(samples, n));
+  if (knob.midi == lastMidiValue) knob.saveIfWider();  // only while the knob rests
 
-  uint8_t v = knobMidi;
+  if (ccMode) handleSliderCC();
+
+  uint8_t v = knob.midi;
   globalVel = v < 1 ? 1 : v;
 
   // Send only when the value changed, at most every ROTARY_SEND_INTERVAL ms
@@ -461,6 +484,18 @@ void handleRotary() {
     if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), v);
     else sendMidi(sCC, 100, v);
     lastMidiValue = v; lastRotSend = millis();
+  }
+}
+
+// CC mode: slider = CC 113
+void handleSliderCC() {
+  int s[16];
+  for (int i = 0; i < 16; i++) { s[i] = analogRead(PIN_SLIDER); delayMicroseconds(20); }
+  slider.update(trimmedMean(s, 16));
+  if (slider.midi == lastSliderValue) slider.saveIfWider();
+  if (slider.midi != lastSliderValue && millis() - lastSliderSend > ROTARY_SEND_INTERVAL) {
+    sendMidi(sCC, 113, slider.midi);
+    lastSliderValue = slider.midi; lastSliderSend = millis();
   }
 }
 
@@ -484,7 +519,11 @@ void handleMenuMode() {
     }
   }
   if (readPad(8) == HIGH) { runCalibration(); exitMenu(); return; }
-  if (readPad(11) == HIGH) { z4cc = !z4cc; prefs.putBool("z4cc", z4cc); exitMenu(); return; }
+  if (readPad(11) == HIGH) {
+    ccMode = !ccMode; prefs.putBool("ccmode", ccMode);
+    lastSliderValue = 255;              // CC mode: send the slider position right away
+    exitMenu(); return;
+  }
 }
 
 void exitMenu() {

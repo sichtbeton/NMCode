@@ -44,7 +44,8 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.9 | Solid base: pairing + auto reconnect, simple Bluetooth, knob reaches 0 and 127 sooner |
 | Noise 16.10 | Knob: factory correction (felt worse, replaced by 16.11) |
 | Noise 16.11 | Knob: back to 16.9, with 0 and 127 reached 10% before each end |
-| **Noise 17.0** | **Clean slate: stable base.** Less battery while waiting, quick reconnect after a dropout, tidy-up |
+| Noise 17.0 | Clean slate: stable base. Less battery while waiting, quick reconnect after a dropout, tidy-up |
+| Noise 18.0 | CC mode: pads CC 101–112 (momentary), slider CC 113, knob CC 100 (+ pad = CC 50–61). Replaces Z4CC |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
@@ -86,13 +87,21 @@ and upload it the same way.
 
 ## Controls
 
-- **Slider:** 4 zones = octaves 1–4 (top zone = CC mode if Z4CC is on).
-- **Knob:** CC 100 and velocity; while a pad is held, CC for that pad.
-  It adjusts its range by itself and (from 16.2) remembers it after power-off.
-  Calibration (Pad 9) is optional.
-- **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = knob calibration (15 s) · Pad 12 = toggle Z4CC ·
-  **Pad 1 + Pad 4 (2 s) = update mode**
-- **Hold 4 corners for 3 s:** menu (channel, calibration, Z4CC).
+**Normal mode**
+- **Pads:** notes. **Slider:** 4 zones = octaves 1–4 (green LED on in zones 1 and 3).
+- **Knob:** CC 100 and velocity; while a pad is held, CC 50 + pad + zone × 12 for that pad.
+
+**CC mode** (green LED steadily on)
+- **Pads:** CC 101–112, momentary (127 on press, 0 on release).
+- **Slider:** CC 113 (0–127).
+- **Knob:** CC 100; while a pad is held, CC 50–61 for that pad.
+
+**Both modes**
+- MIDI channel 1–8 works in both. The knob and slider learn their range by themselves and remember it.
+- **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = knob calibration (15 s, optional) ·
+  Pad 12 = CC mode on/off (green blinks 4× = on, 2× = off) · **Pad 1 + Pad 4 (2 s) = update mode**
+- **Hold 4 corners for 3 s:** menu (all notes off, then Pad 1–8 = channel, Pad 9 = calibration, Pad 12 = CC mode).
+- All settings are stored and survive power-off and updates.
 
 ## Technical facts
 

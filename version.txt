@@ -1,2 +1,2 @@
-17.0
-Clean slate: stable base. Less battery while waiting, quick reconnect after a dropout, tidy-up
+18.0
+CC mode: pads CC 101-112 (momentary), slider CC 113, knob CC 100 (+ pad = CC 50-61)
