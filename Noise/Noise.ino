@@ -100,7 +100,7 @@
 #define DEBUG_MODE false
 
 // --- TUNING-ZENTRALE ---
-const uint8_t ROTARY_SEND_INTERVAL = 15; // Restored to v13.0.0 stable 15ms
+const uint8_t ROTARY_SEND_INTERVAL = 8;  // Noise 16.3: was 15 ms
 const uint8_t PAD_DEBOUNCE_MS = 6;       
 const uint8_t SLIDER_CHECK_INTERVAL = 40; 
 
@@ -281,6 +281,10 @@ uint8_t readPad(uint8_t i) {
 
 void sendMidi(uint8_t stat, uint8_t d1, uint8_t d2) {
   if (!connected) return;
+  // Noise 16.3: real BLE-MIDI timestamp (13-bit ms clock) instead of a fixed 0
+  uint16_t ts = millis() & 0x1FFF;
+  packet[0] = 0x80 | (ts >> 7);
+  packet[1] = 0x80 | (ts & 0x7F);
   packet[2] = stat;
   packet[3] = d1;
   packet[4] = d2;

@@ -1,2 +1,2 @@
-16.2
-Knob: follows instantly, remembers its range after power-off
+16.3
+Knob: less delay (sends more often, correct MIDI timing)
