@@ -5,11 +5,11 @@
  * =========================================================================================
  * PLAYING
  * NORMAL MODE
- * - 12 pads send notes. Slider = 4 zones (octaves 1-4). Green LED on in zones 1 and 3.
- * - Knob = velocity for all pads and CC 100. While a pad is held: CC 50 + pad + zone*12.
+ * - 12 pads send notes. Knob = 4 zones (octaves 1-4). Green LED on in zones 1 and 3.
+ * - Slider = velocity for all pads and CC 100. While a pad is held: CC 50 + pad + zone*12.
  * CC MODE (green LED steadily on)
  * - Pads = CC 101-112, momentary (127 on press, 0 on release).
- * - Slider = CC 113 (0-127). Knob = CC 100. While a pad is held: knob = CC 50 + pad.
+ * - Slider = CC 100 (while a pad is held: CC 50 + pad). Knob = CC 113.
  * - Blue LED: blinking = not connected, on = connected (short blink every beat of MIDI clock).
  *
  * SETTINGS (hold while switching on)
@@ -41,16 +41,8 @@
 #endif
 
 // --- TUNING ---
-const uint8_t ROTARY_SEND_INTERVAL = 12; // knob CC at most every 12 ms
+const uint8_t SEND_INTERVAL = 12;        // knob / slider CC at most every 12 ms
 const uint8_t PAD_DEBOUNCE_MS = 6;       
-const uint8_t SLIDER_CHECK_INTERVAL = 40; 
-
-const int SLIDER_Z0_MAX = 400;
-const int SLIDER_Z1_MIN = 450;
-const int SLIDER_Z1_MAX = 1600;
-const int SLIDER_Z2_MIN = 1650;
-const int SLIDER_Z2_MAX = 3400;
-const int SLIDER_Z3_MIN = 3450;
 
 #define SERVICE_UUID "03b80e5a-ede8-4b33-a751-6ce34ec4c700"
 #define CHARACTERISTIC_UUID "7772e5db-3868-4112-a1a9-f2669d106bf3"
@@ -70,9 +62,8 @@ bool ccMode = false;                  // CC mode on/off (stored as "ccmode")
 uint8_t nON, nOFF, sCC;
 volatile bool connected = false;      // set by the Bluetooth task, read by loop()
 
-unsigned long lastRotSend = 0;
-unsigned long lastSliderCheck = 0;
-uint8_t lastMidiValue = 255;
+uint8_t lastKnobValue = 255;
+unsigned long lastKnobSend = 0;
 uint8_t currentZone = 0;
 uint8_t globalVel = 100;
 
@@ -175,9 +166,9 @@ struct Fader {
   }
 };
 
-// Knob: 0 / 127 reached 10% before each end (the knob creeps at its ends)
-Fader knob("rmin", "rmax", 0.10f, 0.10f);
-// Slider in CC mode: small 3% end zones
+// Knob: 0 / 127 reached 5% before each end (the knob creeps at its ends)
+Fader knob("rmin", "rmax", 0.05f, 0.05f);
+// Slider: small 3% end zones
 Fader slider("smin", "smax", 0.03f, 0.03f);
 uint8_t lastSliderValue = 255;
 unsigned long lastSliderSend = 0;
@@ -406,19 +397,6 @@ void loop() {
 }
 
 void handleButtons() {
-  if (ccMode) {
-    currentZone = 0;                    // no octave zones in CC mode
-    digitalWrite(LED_GREEN, HIGH);      // green steadily on = CC mode
-  } else if (millis() - lastSliderCheck > SLIDER_CHECK_INTERVAL) {
-    int pot = analogRead(PIN_SLIDER);
-    if (pot < SLIDER_Z0_MAX) currentZone = 0;
-    else if (pot > SLIDER_Z1_MIN && pot < SLIDER_Z1_MAX) currentZone = 1;
-    else if (pot > SLIDER_Z2_MIN && pot < SLIDER_Z2_MAX) currentZone = 2;
-    else if (pot > SLIDER_Z3_MIN) currentZone = 3;
-    digitalWrite(LED_GREEN, (currentZone == 0 || currentZone == 2));
-    lastSliderCheck = millis();
-  }
-
   bool changed[NUM_PADS] = { false };
   uint8_t nextStates[NUM_PADS];
 
@@ -449,7 +427,7 @@ void handleButtons() {
         padOffStat[i] = sCC; padOffNote[i] = 101 + i;
         sendMidi(sCC, 101 + i, 127);
       } else {
-        // Velocity = current knob value
+        // Velocity = current slider value
         padOffStat[i] = nOFF; padOffNote[i] = 36 + (currentZone * 12) + i;
         sendMidi(nON, padOffNote[i], globalVel);
       }
@@ -459,7 +437,7 @@ void handleButtons() {
 }
 
 void handleRotary() {
-  // Knob engine: 32 samples, pads checked between blocks (low pad latency)
+  // Knob: 32 samples, pads checked between blocks (low pad latency)
   int samples[32];
   int n = 0;
   for (int block = 0; block < 4; block++) {
@@ -470,32 +448,41 @@ void handleRotary() {
     handleButtons();
   }
   knob.update(trimmedMean(samples, n));
-  if (knob.midi == lastMidiValue) knob.saveIfWider();  // only while the knob rests
+  if (knob.midi == lastKnobValue) knob.saveIfWider();   // only while it rests
 
-  if (ccMode) handleSliderCC();
-
-  uint8_t v = knob.midi;
-  globalVel = v < 1 ? 1 : v;
-
-  // Send only when the value changed, at most every ROTARY_SEND_INTERVAL ms
-  if (v != lastMidiValue && millis() - lastRotSend > ROTARY_SEND_INTERVAL) {
-    int act = -1;
-    for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }
-    if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), v);
-    else sendMidi(sCC, 100, v);
-    lastMidiValue = v; lastRotSend = millis();
-  }
-}
-
-// CC mode: slider = CC 113
-void handleSliderCC() {
+  // Slider: 16 samples
   int s[16];
   for (int i = 0; i < 16; i++) { s[i] = analogRead(PIN_SLIDER); delayMicroseconds(20); }
   slider.update(trimmedMean(s, 16));
   if (slider.midi == lastSliderValue) slider.saveIfWider();
-  if (slider.midi != lastSliderValue && millis() - lastSliderSend > ROTARY_SEND_INTERVAL) {
-    sendMidi(sCC, 113, slider.midi);
-    lastSliderValue = slider.midi; lastSliderSend = millis();
+
+  if (ccMode) {
+    // CC mode: no octaves, green steadily on, knob = CC 113
+    currentZone = 0;
+    digitalWrite(LED_GREEN, HIGH);
+    if (knob.midi != lastKnobValue && millis() - lastKnobSend > SEND_INTERVAL) {
+      sendMidi(sCC, 113, knob.midi);
+      lastKnobValue = knob.midi; lastKnobSend = millis();
+    }
+  } else {
+    // Normal mode: knob = octave (4 zones, a little overlap so it never flickers)
+    uint8_t m = knob.midi;
+    uint8_t cand = m / 32; if (cand > 3) cand = 3;
+    if (cand > currentZone && m >= cand * 32 + 3) currentZone = cand;
+    else if (cand < currentZone && m <= (cand + 1) * 32 - 4) currentZone = cand;
+    digitalWrite(LED_GREEN, (currentZone == 0 || currentZone == 2));
+    lastKnobValue = m;
+  }
+
+  // Slider = velocity and CC 100 (while a pad is held: that pad's own CC)
+  uint8_t v = slider.midi;
+  globalVel = v < 1 ? 1 : v;
+  if (v != lastSliderValue && millis() - lastSliderSend > SEND_INTERVAL) {
+    int act = -1;
+    for (uint8_t i = 0; i < NUM_PADS; i++) if (padState[i] == HIGH) { act = i; break; }
+    if (act != -1) sendMidi(sCC, 50 + act + (currentZone * 12), v);
+    else sendMidi(sCC, 100, v);
+    lastSliderValue = v; lastSliderSend = millis();
   }
 }
 
@@ -521,7 +508,7 @@ void handleMenuMode() {
   if (readPad(8) == HIGH) { runCalibration(); exitMenu(); return; }
   if (readPad(11) == HIGH) {
     ccMode = !ccMode; prefs.putBool("ccmode", ccMode);
-    lastSliderValue = 255;              // CC mode: send the slider position right away
+    lastSliderValue = 255; lastKnobValue = 255;  // send current positions right away
     exitMenu(); return;
   }
 }

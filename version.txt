@@ -1,2 +1,2 @@
-18.0
-CC mode: pads CC 101-112 (momentary), slider CC 113, knob CC 100 (+ pad = CC 50-61)
+19.0
+Slider and knob swapped: slider = velocity + CC 100 (+ pad = pad CC), knob = octave (CC 113 in CC mode)

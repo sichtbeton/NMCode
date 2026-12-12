@@ -46,6 +46,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 16.11 | Knob: back to 16.9, with 0 and 127 reached 10% before each end |
 | Noise 17.0 | Clean slate: stable base. Less battery while waiting, quick reconnect after a dropout, tidy-up |
 | Noise 18.0 | CC mode: pads CC 101–112 (momentary), slider CC 113, knob CC 100 (+ pad = CC 50–61). Replaces Z4CC |
+| Noise 19.0 | Slider and knob swapped: slider = velocity + CC 100 (+ pad = pad CC), knob = octave (CC 113 in CC mode) |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
@@ -88,13 +89,13 @@ and upload it the same way.
 ## Controls
 
 **Normal mode**
-- **Pads:** notes. **Slider:** 4 zones = octaves 1–4 (green LED on in zones 1 and 3).
-- **Knob:** CC 100 and velocity; while a pad is held, CC 50 + pad + zone × 12 for that pad.
+- **Pads:** notes. **Knob:** 4 zones = octaves 1–4 (green LED on in zones 1 and 3).
+- **Slider:** CC 100 and velocity; while a pad is held, CC 50 + pad + zone × 12 for that pad.
 
 **CC mode** (green LED steadily on)
 - **Pads:** CC 101–112, momentary (127 on press, 0 on release).
-- **Slider:** CC 113 (0–127).
-- **Knob:** CC 100; while a pad is held, CC 50–61 for that pad.
+- **Slider:** CC 100; while a pad is held, CC 50–61 for that pad.
+- **Knob:** CC 113.
 
 **Both modes**
 - MIDI channel 1–8 works in both. The knob and slider learn their range by themselves and remember it.
