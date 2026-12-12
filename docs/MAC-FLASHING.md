@@ -47,7 +47,8 @@ Plug the adapter into the Mac **while BOOT is connected to GND**.
 1. Chrome → https://espressif.github.io/esptool-js/
 2. Baudrate: **115200** → **Connect** → choose the port → **Connect**.
    The page shows "Chip is ESP32…".
-3. **Flash Address: `0x0`**, choose the **`noise-<number>-factory-usb-only.bin`** file.
+3. **Flash Address: `0x0`**. The box is pre-filled with `0x1000`: **delete that and type `0x0`**. Wrong address = "flash read err, 1000" and the controller does not start.
+   Choose the **`noise-<number>-factory-usb-only.bin`** file.
 4. Click **Program** and wait until it says it is done (a few minutes).
 
 If connecting fails: check that TX/RX are crossed, BOOT is on GND, then unplug and plug the adapter in again.
