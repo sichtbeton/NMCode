@@ -3,22 +3,29 @@
  * Hardware: DFRobot FireBeetle ESP32-WROOM-32 · ESP32 Arduino Core 2.0.17
  * Version name and change list: version.txt and README.md (built by GitHub Actions)
  * =========================================================================================
- * PLAYING
+ * PLAYING (one mode at a time, chosen at power-on or in the menu)
  * NORMAL MODE
  * - 12 pads send notes. Knob = 4 zones (octaves 1-4). Green LED on in zones 1 and 3.
  * - Slider = velocity for all pads and CC 100. While a pad is held: CC 50 + pad + zone*12.
  * CC MODE (green LED steadily on)
  * - Pads = CC 101-112, momentary (127 on press, 0 on release).
  * - Slider = CC 100 (while a pad is held: CC 50 + pad). Knob = CC 113.
+ * CHORD MODE 1 "free colors" (green LED off)
+ * - Pad = root note (C..B). Slider = 8 chord colors. Knob = 4 voicings.
+ * CHORD MODE 2 "always fits" (green LED off)
+ * - Pad = chord that fits the key. Slider = 5 richness levels. Knob = 4 voicings.
+ * - Chords play at velocity 100. Slider and knob send nothing in chord modes.
  * - Blue LED: blinking = not connected, on = connected (short blink every beat of MIDI clock).
  *
- * SETTINGS (hold while switching on)
- * - Pad 1-8 = MIDI channel 1-8 · Pad 9 = knob calibration (15 s, optional) · Pad 12 = CC mode on/off
+ * POWER-ON (hold while switching on)
+ * - Pad 1-8 = MIDI channel 1-8 · Pad 9 = normal · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = CC
+ *   (green blinks 1/2/3/4 times = normal/chord 1/chord 2/CC)
+ * - Pad 9 + Pad 12 = knob calibration (15 s) · Pad 1 + Pad 4 (2 s) = update mode (ota_recovery.cpp)
  * - All settings are stored and survive power-off and updates.
- * - Pad 1 + Pad 4 (2 s) = update mode (Wi-Fi "NMSVE-Update", see ota_recovery.cpp)
  *
- * MENU (hold the 4 corner pads for 3 s while connected)
- * - All notes off, then: Pad 1-8 = channel, Pad 9 = calibration, Pad 12 = CC mode on/off.
+ * MENU (hold the 4 corner pads for 3 s while connected; all notes off first)
+ * - Pad 1-8 = channel · Pad 9 = normal · Pad 10 = chord 1 · Pad 12 = CC
+ * - Pad 11 = chord 2, then press the pad of the key (green blinks fast; 3 s without a press keeps the key)
  *
  * PINS
  * - Slider 36 · Knob 39 · LEDs blue 14, green 4
@@ -56,7 +63,10 @@ const uint8_t PAD_PINS[NUM_PADS] = { 16, 17, 18, 21, 19, 25, 22, 23, 27, 26, 35,
 
 Preferences prefs;
 uint8_t midiCh = 1;
-bool ccMode = false;                  // CC mode on/off (stored as "ccmode")
+enum Mode : uint8_t { MODE_NORMAL = 0, MODE_CC = 1, MODE_CHORD1 = 2, MODE_CHORD2 = 3 };
+uint8_t mode = MODE_NORMAL;           // stored as "mode"
+uint8_t chordKey = 0;                 // chord mode 2 key: 0 = C ... 11 = B (stored as "key")
+bool isChordMode() { return mode == MODE_CHORD1 || mode == MODE_CHORD2; }
 
 
 uint8_t nON, nOFF, sCC;
@@ -173,6 +183,104 @@ Fader slider("smin", "smax", 0.03f, 0.03f);
 uint8_t lastSliderValue = 255;
 unsigned long lastSliderSend = 0;
 
+// --- CHORD ENGINE ---
+const uint8_t CHORD_VELOCITY = 100;
+const uint8_t CHORD_ROOT = 48;          // Pad 1 = C3 (MIDI 48)
+#define END 99                          // end of an interval list
+
+// Chord mode 1: 8 colors (slider), intervals in semitones from the root
+const int8_t COLORS1[8][7] = {
+  { 0, 4, 7, 11, 14, END },        // maj9
+  { 0, 4, 7, 9, 14, END },         // 6/9
+  { 0, 4, 11, 14, 18, END },       // maj7#11
+  { 0, 3, 7, 10, 14, END },        // m9
+  { 0, 3, 10, 14, 17, END },       // m11
+  { 0, 4, 10, 14, 21, END },       // 13
+  { 0, 4, 10, 15, END },           // 7#9
+  { 0, 5, 7, 10, 14, END },        // 9sus4
+};
+
+// Chord mode 2: chord type for each pad, counted in semitones from the key
+enum Q : uint8_t { Q_MAJ, Q_MIN, Q_MIN3, Q_DOM, Q_HDIM };
+const uint8_t DEGREE_Q[12] = {
+  Q_MAJ,   // I      home
+  Q_DOM,   // bII7   jazzy step down to I
+  Q_MIN,   // ii
+  Q_MAJ,   // bIII   borrowed
+  Q_MIN3,  // iii
+  Q_MAJ,   // IV
+  Q_HDIM,  // #iv m7b5
+  Q_DOM,   // V
+  Q_MAJ,   // bVI    borrowed
+  Q_MIN,   // vi
+  Q_DOM,   // bVII   borrowed (gospel)
+  Q_HDIM,  // vii m7b5
+};
+// 5 richness levels (slider) per chord type
+const int8_t RICH[5][5][7] = {
+  { // Q_MAJ
+    { 0, 4, 7, END }, { 0, 4, 7, 11, END }, { 0, 4, 7, 11, 14, END },
+    { 0, 4, 11, 14, 21, END }, { 0, 4, 11, 14, 18, END } },
+  { // Q_MIN
+    { 0, 3, 7, END }, { 0, 3, 7, 10, END }, { 0, 3, 7, 10, 14, END },
+    { 0, 3, 10, 14, 17, END }, { 0, 3, 7, 9, 14, END } },
+  { // Q_MIN3 (no 9th: it would clash in the key)
+    { 0, 3, 7, END }, { 0, 3, 7, 10, END }, { 0, 3, 7, 10, 17, END },
+    { 0, 3, 10, 17, 19, END }, { 0, 3, 7, 10, 17, END } },
+  { // Q_DOM
+    { 0, 4, 7, END }, { 0, 4, 7, 10, END }, { 0, 4, 7, 10, 14, END },
+    { 0, 4, 10, 14, 21, END }, { 0, 4, 10, 15, 20, END } },
+  { // Q_HDIM (11th instead of 9th: the 9th would clash in the key)
+    { 0, 3, 6, END }, { 0, 3, 6, 10, END }, { 0, 3, 6, 10, 17, END },
+    { 0, 6, 10, 15, 17, END }, { 0, 3, 6, 9, END } },
+};
+
+uint8_t colorZone = 0;                  // slider zone in chord modes
+uint8_t voicingZone = 0;                // knob zone in chord modes
+uint8_t chordNotes[12][8];              // notes each pad is holding
+uint8_t chordLen[12] = { 0 };
+uint8_t noteRef[128] = { 0 };           // how many pads hold each note (shared notes)
+
+// Zone 0..n-1 from a 0..127 value, with a little overlap so it never flickers
+uint8_t zoneOf(uint8_t m, uint8_t n, uint8_t cur) {
+  if (cur >= n) cur = n - 1;
+  float w = 128.0f / n;
+  uint8_t cand = (uint8_t)(m / w); if (cand >= n) cand = n - 1;
+  if (cand > cur && m >= cand * w + 3) return cand;
+  if (cand < cur && m <= (cand + 1) * w - 4) return cand;
+  return cur;
+}
+
+// Build the chord for a pad: notes[] (sorted), returns how many
+uint8_t buildChord(uint8_t pad, uint8_t *notes) {
+  const int8_t *iv;
+  if (mode == MODE_CHORD1) iv = COLORS1[colorZone < 8 ? colorZone : 7];
+  else iv = RICH[DEGREE_Q[(pad + 12 - chordKey) % 12]][colorZone < 5 ? colorZone : 4];
+
+  int root = CHORD_ROOT + pad;
+  int n[8]; uint8_t len = 0;
+  for (uint8_t k = 0; k < 7 && iv[k] != END; k++) n[len++] = root + iv[k];
+
+  // Voicing (knob): 0 close · 1 inverted (lowest note up an octave)
+  //                 2 open (drop-2: second-highest note down an octave) · 3 open + bass note
+  if (voicingZone == 1) n[0] += 12;
+  if (voicingZone >= 2 && len >= 3) n[len - 2] -= 12;
+  for (uint8_t i = 1; i < len; i++) {           // sort (insertion)
+    int v = n[i], j = i - 1;
+    while (j >= 0 && n[j] > v) { n[j + 1] = n[j]; j--; }
+    n[j + 1] = v;
+  }
+  if (voicingZone == 3) {                        // deep bass note below everything
+    int bass = root - 12;
+    while (bass >= n[0]) bass -= 12;
+    for (int i = len; i > 0; i--) n[i] = n[i - 1];
+    n[0] = bass; len++;
+  }
+  uint8_t out = 0;
+  for (uint8_t i = 0; i < len; i++) if (n[i] >= 0 && n[i] <= 127) notes[out++] = (uint8_t)n[i];
+  return out;
+}
+
 // --- BLE CALLBACKS ---
 class NMSVEServerCB : public BLEServerCallbacks {
   void onConnect(BLEServer *pS) {
@@ -247,10 +355,51 @@ void sendMidi(uint8_t stat, uint8_t d1, uint8_t d2) {
   pChar->notify();
 }
 
+// Several notes in few Bluetooth packets (4 complete messages per packet, fits any connection)
+void sendNotes(uint8_t stat, const uint8_t *notes, uint8_t len, uint8_t vel) {
+  if (!connected || len == 0) return;
+  uint8_t buf[17];
+  uint8_t i = 0;
+  while (i < len) {
+    uint16_t ts = millis() & 0x1FFF;
+    uint8_t b = 0;
+    buf[b++] = 0x80 | (ts >> 7);
+    for (uint8_t k = 0; k < 4 && i < len; k++, i++) {
+      buf[b++] = 0x80 | (ts & 0x7F);
+      buf[b++] = stat; buf[b++] = notes[i]; buf[b++] = vel;
+    }
+    pChar->setValue(buf, b);
+    pChar->notify();
+  }
+}
+
+void playChord(uint8_t pad) {
+  uint8_t notes[8], on[8], cnt = 0;
+  uint8_t len = buildChord(pad, notes);
+  for (uint8_t i = 0; i < len; i++) {
+    if (noteRef[notes[i]]++ == 0) on[cnt++] = notes[i];   // already sounding from another pad: keep it
+  }
+  memcpy(chordNotes[pad], notes, len); chordLen[pad] = len;
+  sendNotes(nON, on, cnt, CHORD_VELOCITY);
+}
+
+void releaseChord(uint8_t pad) {
+  uint8_t off[8], cnt = 0;
+  for (uint8_t i = 0; i < chordLen[pad]; i++) {
+    uint8_t nt = chordNotes[pad][i];
+    if (noteRef[nt] > 0 && --noteRef[nt] == 0) off[cnt++] = nt;  // only when no other pad holds it
+  }
+  chordLen[pad] = 0;
+  sendNotes(nOFF, off, cnt, 0);
+}
+
 void triggerPanic() {
   for (uint8_t i = 0; i < NUM_PADS; i++) {
-    if (padState[i] == HIGH) sendMidi(padOffStat[i], padOffNote[i], 0);
+    if (padState[i] != HIGH) continue;
+    if (chordLen[i]) releaseChord(i);
+    else sendMidi(padOffStat[i], padOffNote[i], 0);
   }
+  memset(noteRef, 0, sizeof(noteRef));
   sendMidi(sCC, 123, 0);
 }
 
@@ -294,15 +443,26 @@ void setup() {
 
   prefs.begin("nmsve", false);
   
-  if (readPad(8) == HIGH) {
-    runCalibration();
-  } else if (readPad(11) == HIGH) {
-    ccMode = !prefs.getBool("ccmode", false);
-    prefs.putBool("ccmode", ccMode);
-    for (int i = 0; i < (ccMode ? 4 : 2); i++) {
+  // Older versions stored only "CC mode on/off": carry it over once
+  if (prefs.isKey("ccmode")) {
+    if (!prefs.isKey("mode")) prefs.putUChar("mode", prefs.getBool("ccmode", false) ? MODE_CC : MODE_NORMAL);
+    prefs.remove("ccmode");
+  }
+
+  int8_t pick = -1;                             // Pad 9-12 = mode
+  if (readPad(8) == HIGH && readPad(11) == HIGH) {
+    runCalibration();                           // Pad 9 + Pad 12 = knob calibration
+  } else if (readPad(8) == HIGH) pick = MODE_NORMAL;
+  else if (readPad(9) == HIGH) pick = MODE_CHORD1;
+  else if (readPad(10) == HIGH) pick = MODE_CHORD2;
+  else if (readPad(11) == HIGH) pick = MODE_CC;
+  if (pick >= 0) {
+    prefs.putUChar("mode", (uint8_t)pick);
+    uint8_t blinks = pick == MODE_NORMAL ? 1 : pick == MODE_CHORD1 ? 2 : pick == MODE_CHORD2 ? 3 : 4;
+    for (int i = 0; i < blinks; i++) {
       digitalWrite(LED_GREEN, HIGH); delay(150); digitalWrite(LED_GREEN, LOW); delay(150);
     }
-  } else {
+  } else if (readPad(8) == LOW && readPad(11) == LOW) {
     for (uint8_t i = 0; i < 8; i++) {
       if (readPad(i) == HIGH) {
         midiCh = i + 1;
@@ -317,7 +477,9 @@ void setup() {
   for (const char *k : oldKeys) if (prefs.isKey(k)) prefs.remove(k);
 
   midiCh = prefs.getUChar("ch", 1);
-  ccMode = prefs.getBool("ccmode", false);
+  mode = prefs.getUChar("mode", MODE_NORMAL);
+  if (mode > MODE_CHORD2) mode = MODE_NORMAL;
+  chordKey = prefs.getUChar("key", 0) % 12;
   knob.load();
   slider.load();
 
@@ -414,7 +576,8 @@ void handleButtons() {
   // 2. Releases first (note offs), so no note can hang
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     if (changed[i] && nextStates[i] == LOW) {
-      sendMidi(padOffStat[i], padOffNote[i], 0);
+      if (chordLen[i]) releaseChord(i);
+      else sendMidi(padOffStat[i], padOffNote[i], 0);
       padState[i] = LOW;
     }
   }
@@ -422,7 +585,10 @@ void handleButtons() {
   // 3. Presses (note ons)
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     if (changed[i] && nextStates[i] == HIGH) {
-      if (ccMode) {
+      if (isChordMode()) {
+        padOffStat[i] = 0;
+        playChord(i);
+      } else if (mode == MODE_CC) {
         // CC mode: momentary CC 101-112 (127 now, 0 on release)
         padOffStat[i] = sCC; padOffNote[i] = 101 + i;
         sendMidi(sCC, 101 + i, 127);
@@ -456,7 +622,16 @@ void handleRotary() {
   slider.update(trimmedMean(s, 16));
   if (slider.midi == lastSliderValue) slider.saveIfWider();
 
-  if (ccMode) {
+  if (isChordMode()) {
+    // Chord modes: slider = color / richness, knob = voicing. Nothing is sent.
+    digitalWrite(LED_GREEN, LOW);
+    colorZone = zoneOf(slider.midi, mode == MODE_CHORD1 ? 8 : 5, colorZone);
+    voicingZone = zoneOf(knob.midi, 4, voicingZone);
+    lastKnobValue = knob.midi; lastSliderValue = slider.midi;
+    return;
+  }
+
+  if (mode == MODE_CC) {
     // CC mode: no octaves, green steadily on, knob = CC 113
     currentZone = 0;
     digitalWrite(LED_GREEN, HIGH);
@@ -467,9 +642,7 @@ void handleRotary() {
   } else {
     // Normal mode: knob = octave (4 zones, a little overlap so it never flickers)
     uint8_t m = knob.midi;
-    uint8_t cand = m / 32; if (cand > 3) cand = 3;
-    if (cand > currentZone && m >= cand * 32 + 3) currentZone = cand;
-    else if (cand < currentZone && m <= (cand + 1) * 32 - 4) currentZone = cand;
+    currentZone = zoneOf(m, 4, currentZone);
     digitalWrite(LED_GREEN, (currentZone == 0 || currentZone == 2));
     lastKnobValue = m;
   }
@@ -493,10 +666,30 @@ void checkCornerMenu() {
   } else { menuTimer = 0; }
 }
 
+bool keyStep = false;                   // menu: waiting for the key (after Pad 11)
+unsigned long keyStepStart = 0;
+
+void setMode(uint8_t m) {
+  mode = m; prefs.putUChar("mode", m);
+  lastSliderValue = 255; lastKnobValue = 255;  // send current positions right away
+}
+
 void handleMenuMode() {
-  digitalWrite(LED_BLUE, (millis() / 250) % 2); digitalWrite(LED_GREEN, !((millis() / 250) % 2));
   bool anyPressed = false;
   for (uint8_t i = 0; i < NUM_PADS; i++) if (readPad(i) == HIGH) anyPressed = true;
+
+  if (keyStep) {
+    // Choose the key for chord mode 2: green blinks fast
+    digitalWrite(LED_BLUE, LOW); digitalWrite(LED_GREEN, (millis() / 100) % 2);
+    if (!menuReady) { if (!anyPressed) { menuReady = true; keyStepStart = millis(); } return; }
+    for (uint8_t i = 0; i < NUM_PADS; i++) {
+      if (readPad(i) == HIGH) { chordKey = i; prefs.putUChar("key", i); keyStep = false; exitMenu(); return; }
+    }
+    if (millis() - keyStepStart > 3000) { keyStep = false; exitMenu(); }   // keep the key
+    return;
+  }
+
+  digitalWrite(LED_BLUE, (millis() / 250) % 2); digitalWrite(LED_GREEN, !((millis() / 250) % 2));
   if (!menuReady) { if (!anyPressed) menuReady = true; return; }
   for (uint8_t i = 0; i < 8; i++) {
     if (readPad(i) == HIGH) {
@@ -505,12 +698,10 @@ void handleMenuMode() {
       exitMenu(); return;
     }
   }
-  if (readPad(8) == HIGH) { runCalibration(); exitMenu(); return; }
-  if (readPad(11) == HIGH) {
-    ccMode = !ccMode; prefs.putBool("ccmode", ccMode);
-    lastSliderValue = 255; lastKnobValue = 255;  // send current positions right away
-    exitMenu(); return;
-  }
+  if (readPad(8) == HIGH) { setMode(MODE_NORMAL); exitMenu(); return; }
+  if (readPad(9) == HIGH) { setMode(MODE_CHORD1); exitMenu(); return; }
+  if (readPad(10) == HIGH) { setMode(MODE_CHORD2); keyStep = true; menuReady = false; return; }
+  if (readPad(11) == HIGH) { setMode(MODE_CC); exitMenu(); return; }
 }
 
 void exitMenu() {
@@ -518,7 +709,7 @@ void exitMenu() {
   // Pads still held from the menu: mark as pressed, but send nothing on release
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     padState[i] = readPad(i);
-    if (padState[i] == HIGH) padOffStat[i] = 0;
+    if (padState[i] == HIGH) { padOffStat[i] = 0; chordLen[i] = 0; }
   }
   delay(200);
 }

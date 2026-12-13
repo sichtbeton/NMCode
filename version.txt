@@ -1,2 +1,2 @@
-19.0
-Slider and knob swapped: slider = velocity + CC 100 (+ pad = pad CC), knob = octave (CC 113 in CC mode)
+20.0
+Chord modes: chord mode 1 (free colors) and chord mode 2 (always fits a key). New power-on and menu pads
