@@ -15,9 +15,11 @@ their name, e.g. `jam-3.0-neosoul-take.mp3`.
 | Jam 1.0 | The first jam mode, in firmware Noise 20.0 test 1. Rejected: "a kid toying on a piano" |
 | Jam 2.0 | This test lab: comps on the chord you press, knob = fullness, slider = energy. Too predictable, the same high note again and again |
 | Jam 3.0 | Plays in phrases with ideas and endings, remembers and develops them, plans the top notes, wanders through chords around your home chord, mood drifts by itself |
+| Jam 4.0 test 1 | New concept, first sketch: a phrase book of 13 hand-written neo-soul pieces strung together on one chord, calm → building → peak → settling every 8 bars (`jam4_test1.py`) |
 
 ## Files
 
+- `jam4_test1.py` is the Jam 4.0 test: the phrase book idea in Python, one chord, 32 bars.
 - `jam3.h` is Jam 3.0, the current engine (header-only, no heap, no STL).
 - `perform3.cpp` holds the Jam 3.0 performances: long takes of 32–64 bars. Each one writes
   `jam-3.0-<name>.csv` and `jam-3.0-<name>.log` (the player's choice for every phrase).
@@ -51,6 +53,23 @@ python3 look.py ns1_plain_soft.csv 80 8
 python3 clash.py
 python3 render2.py "ns1_plain_soft.csv=ns1.mp3"
 ```
+
+## Status (2026-12-13): Jam 4.0 test 1
+
+The user's verdict on Jam 3.0: "It always sounds like it's hitting the same note over and over.
+Boring and not very exciting or musical." Measured: about 80% of all notes were the same 5 notes,
+7–9 of 10 chords repeated the one before, and most phrases stayed on the home chord.
+
+The flaw behind Jam 1–3: formulas calculate every note (best shape, best top note, safest melody
+note), and the safe answer is always the same few notes; clashes were blocked, so there was no
+tension. New concept (Jam 4.0): a phrase book of short pieces written by hand, note by note
+(moving inner voices, sidesteps, planing, blues fills, sixths, runs, a bright #11), strung
+together with memory and a tension arc. Randomness picks pieces, never notes.
+
+Test 1 lesson: hand-written pieces also repeat a note if they all start from the same chord shape.
+The home chord now has five shapes with different top notes (3rd, 5th, 6th, 7th, 9th).
+
+Waiting for the user's verdict on `jam-4.0-test-1-neosoul.mp3`.
 
 ## Status (2026-12-13): Jam 3.0
 

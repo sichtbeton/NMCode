@@ -265,7 +265,11 @@ the user (not in the repo). `jam-lab/README.md` describes how it plays. Not conf
 yet: a held chord pad keeps the player on that chord, and the player keeps playing after the pads
 are released (the clock stop would end it).
 
+**Jam 3.0 verdict: rejected** ("hitting the same note over and over, boring"). The concept changed:
+Jam 4.0 = a phrase book of hand-written pieces instead of calculated notes. `jam-lab/jam4_test1.py`
+is the first sketch (13 neo-soul pieces, one chord, 32 bars); see `jam-lab/README.md`.
+
 **Next steps:**
-1. Get the user's verdict on the Jam 3.0 mp3s and iterate by ear (Jam 3.1, 3.2 ...).
+1. Get the user's verdict on the Jam 4.0 test 1 mp3, then decide how to grow the phrase book.
 2. Build the other styles (gospel, soul, blues, jazz).
 3. Only then move the engine into the firmware as a new test version.
