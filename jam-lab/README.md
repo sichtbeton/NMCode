@@ -15,10 +15,13 @@ their name, e.g. `jam-3.0-neosoul-take.mp3`.
 | Jam 1.0 | The first jam mode, in firmware Noise 20.0 test 1. Rejected: "a kid toying on a piano" |
 | Jam 2.0 | This test lab: comps on the chord you press, knob = fullness, slider = energy. Too predictable, the same high note again and again |
 | Jam 3.0 | Plays in phrases with ideas and endings, remembers and develops them, plans the top notes, wanders through chords around your home chord, mood drifts by itself |
-| Jam 4.0 test 1 | New concept, first sketch: a phrase book of 13 hand-written neo-soul pieces strung together on one chord, calm → building → peak → settling every 8 bars (`jam4_test1.py`) |
+| Jam 4.0 test 1 | New concept, first sketch: a phrase book of 13 hand-written neo-soul pieces strung together on one chord, calm → building → peak → settling every 8 bars (`jam4_test1.py`). Rejected: "always the same feel, the same notes, no real change" |
+| Jam 5.0 test 1 | Strategy change: three hand-written one-minute pieces, one per direction, with big changes inside (sections, chords, key, high/low, loud/soft): A soul-jazz blues, B funk groove, C moving harmony (`sketches5.py`). The user picks the direction that sounds alive |
 
 ## Files
 
+- `sketches5.py` is the Jam 5.0 test: three pieces written by hand, note by note, with a small
+  notation (bar, beat, length, notes, loudness, hand). It writes one CSV per piece.
 - `jam4_test1.py` is the Jam 4.0 test: the phrase book idea in Python, one chord, 32 bars.
 - `jam3.h` is Jam 3.0, the current engine (header-only, no heap, no STL).
 - `perform3.cpp` holds the Jam 3.0 performances: long takes of 32–64 bars. Each one writes
@@ -35,6 +38,13 @@ their name, e.g. `jam-3.0-neosoul-take.mp3`.
   through ffmpeg.
 
 ## Run
+
+Jam 5.0 test 1:
+
+```
+python3 sketches5.py
+python3 render2.py "jam-5.0-test-1-A-soul-jazz-blues.csv=jam-5.0-test-1-A-soul-jazz-blues.mp3"
+```
 
 Jam 3.0:
 
@@ -54,6 +64,31 @@ python3 clash.py
 python3 render2.py "ns1_plain_soft.csv=ns1.mp3"
 ```
 
+## Status (2026-12-13): Jam 5.0 test 1
+
+The user's verdict on Jam 4.0 test 1: "It's always the same feel. The same notes, no real change.
+This is not working. You need to rethink the strategy." Also: "The piano doesn't matter. It's the
+musicality that matters."
+
+What went wrong in Jam 1–4: only small things changed (which notes, which rhythm), while the big
+things that make music feel alive stayed fixed for the whole take: the same chord, the same
+register, the same loudness, the same texture. Test 4.0 even stayed on one chord.
+
+New strategy: first find out by ear what "alive" means, then build the player. Three one-minute
+pieces, written by hand like a pianist would play them, each a different direction:
+
+- **A, soul-jazz blues** (F, 100 BPM, swung): a gospel intro, a riff tune over a 12-bar blues
+  (riff, riff again, answer), a solo chorus that starts low and simple and climbs to a climax
+  (a hammered high note, a fast run, octaves), then the intro comes back and a blues ending.
+- **B, funk groove** (E, 104 BPM): starts with the left-hand riff alone, chords join, short
+  melody answers, everything stops for one hit and a pickup, comes back, moves up a key, a run
+  down in both hands and one last hit.
+- **C, moving harmony** (Db, 72 BPM, laid back): a 4-bar melody played four times, each time over
+  new chords (plain, then twice as many, then surprising ones, then strong with the melody in
+  octaves), then a quiet ending that slows down.
+
+Waiting for the user's choice. The player gets built around the direction that sounds alive.
+
 ## Status (2026-12-13): Jam 4.0 test 1
 
 The user's verdict on Jam 3.0: "It always sounds like it's hitting the same note over and over.
@@ -69,7 +104,7 @@ together with memory and a tension arc. Randomness picks pieces, never notes.
 Test 1 lesson: hand-written pieces also repeat a note if they all start from the same chord shape.
 The home chord now has five shapes with different top notes (3rd, 5th, 6th, 7th, 9th).
 
-Waiting for the user's verdict on `jam-4.0-test-1-neosoul.mp3`.
+Verdict: rejected (see Jam 5.0 test 1 above).
 
 ## Status (2026-12-13): Jam 3.0
 

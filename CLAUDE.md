@@ -269,7 +269,18 @@ are released (the clock stop would end it).
 Jam 4.0 = a phrase book of hand-written pieces instead of calculated notes. `jam-lab/jam4_test1.py`
 is the first sketch (13 neo-soul pieces, one chord, 32 bars); see `jam-lab/README.md`.
 
+**Jam 4.0 test 1 verdict: rejected** ("always the same feel, the same notes, no real change …
+rethink the strategy"). The user also said: "The piano doesn't matter. It's the musicality that
+matters" (keep the plain test piano, `render2.py`). Lesson: in Jam 1–4 only small things varied;
+the big things (chord, register, loudness, texture, sections) stayed fixed, and I judged by
+numbers instead of by ear. The user can't name reference songs ("jazz, soul, funk, blues, 60s/70s
+or neo-soul, neo-jazz").
+
+**Jam 5.0 test 1** (`jam-lab/sketches5.py`): three one-minute pieces written by hand, one per
+direction, with big changes inside: A soul-jazz blues, B funk groove, C moving harmony. The mp3s
+were sent to the user (not in the repo).
+
 **Next steps:**
-1. Get the user's verdict on the Jam 4.0 test 1 mp3, then decide how to grow the phrase book.
-2. Build the other styles (gospel, soul, blues, jazz).
+1. Get the user's choice among the three Jam 5.0 test 1 sketches (A, B, C or a mix).
+2. Talk through how a player could make music like the chosen sketch, then build it after an OK.
 3. Only then move the engine into the firmware as a new test version.
