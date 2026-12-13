@@ -90,6 +90,113 @@ This file is the hand-over between chats. Read it fully before doing anything.
   green LED on the beat. With no clock it free-runs at 92 BPM.
 - **BLE output:** up to 4 MIDI messages are batched per packet.
 
+## History: everything done so far (2026-12-12 to 2026-12-13)
+
+### Starting point and the one-time USB flash
+- The base is the user's working sketch `Noise_14.ino` (v14.2) from the manufacturer's repo
+  thisisnoiseinc/NMCode. The older code is kept in `archive/`. `archive/noise-14.2` is a frozen copy
+  with its own workflow that builds a USB restore file.
+- **Noise 15.0:**
+  - cloud build;
+  - Wi-Fi update mode (`ota_recovery.cpp` via the `initVariant()` hook, which runs before `setup()`);
+  - "Noise X.Y" version names from `version.txt`;
+  - the partition scheme changed to Minimal SPIFFS, which needed **one** USB flash.
+- **How the USB flash went** (on a borrowed Mac, macOS High Sierra, Chrome 116, esptool-js in the
+  browser, FTDI USB-serial adapter, no driver needed):
+  - The first try failed with "flash read err": the address box defaults to `0x1000`, but the
+    factory bin must go to **`0x0`**. A warning was added to `docs/MAC-FLASHING.md`.
+  - Then the board sat in "waiting for download" because the BOOT wire was still on GND. BOOT is
+    the top pin of the 6-pin row (BOOT, EN, GND, 3V3, RX, TX).
+  - Wireless updates have worked ever since. The Mac is not needed any more.
+- The rollback/confirm gesture in 15.0 confused the user, so **16.0 removed rollback.** Every upload
+  is kept, and the version name is readable over Bluetooth (Device Information → Model Number).
+
+### The knob saga (16.1 to 16.11): lessons
+- **Complaints:** slow, sticky, not reaching the ends, needing recalibration, and later "playing
+  catch-up" (trailing) after fast turns. The user prefers **reactive over jitter-free**.
+- **What was tried:**
+
+  | Version | Change |
+  | --- | --- |
+  | 16.1 | trimmed mean, adaptive smoothing, hysteresis, end zones, auto range |
+  | 16.2 | instant follow |
+  | 16.3 | send more often, real BLE-MIDI timestamps |
+  | 16.4 | faster connection-interval request |
+  | 16.6 | send every 25 ms |
+  | 16.7 | "original speed": 240 MHz CPU, raw analogRead, 1 ms loop, every 12 ms |
+  | 16.8 | send only when the BLE queue is empty (no effect) |
+  | 16.8 test 1 | the manufacturer's original knob code: jittery, odd range, worse |
+  | 16.8 test 2 | Bluetooth set up like the original (no pairing, no MTU or connection requests): felt best, still crept at the ends |
+  | 16.10 | factory ADC calibration (esp_adc_cal): "the worst: smeary, sticky, jumpy" |
+
+- **Conclusion:** the creep near the ends is most likely **hardware** (probably an RC filter on the
+  knob). The case is sealed and the user will not open it. Bluetooth was ruled out. The user said:
+  "as good as it can be, I won't be fiddling anymore." **Do not reopen knob tuning unless asked.**
+- **The result kept in 16.9, 16.11 and later:**
+  - pairing/bonding on (automatic reconnect, which the user likes);
+  - no MTU or connection-parameter requests;
+  - fast raw reads;
+  - end zones (now 5%);
+  - the range learned and stored in NVS.
+- The slider is precise and the user likes it. The knob is coarse, so later designs give the knob
+  zone-based jobs (octaves, voicings).
+
+### Bluetooth stack
+- NimBLE was discussed several times. It was **not adopted**: Bluedroid works, reconnect is good,
+  and NimBLE would not fix the knob. Only revisit it if the user asks.
+
+### Clean base and new modes
+- **16.5:** clean-up (no invalid MIDI on menu release, the clock blink counts only real F8 bytes).
+- **17.0, "clean slate":**
+  - the loop pauses while disconnected (battery);
+  - fast advertising for 30 s after a disconnect;
+  - volatile flags shared with the BLE task;
+  - old NVS keys removed.
+- **18.0:** CC mode (replaces the old Z4CC): pads send CC 101–112 (momentary), slider CC 113, knob
+  CC 100, pad + knob CC 50–61.
+- **19.0:** slider and knob swapped. The slider now does velocity + CC 100 (pad held = that pad's
+  CC); the knob does octave zones (CC 113 in CC mode).
+  - That night the user saw endless blue+green blinking and no reconnect. No bug was found in the
+    code, and the suspected cause was a low battery.
+  - It was never confirmed. The user moved on to 20.0, which works.
+- **20.0:** two chord modes.
+  - **Chord mode 1:** pad = root C..B; slider = 8 colours (maj9, 6/9, maj7#11, m9, m11, 13, 7#9,
+    9sus4); knob = 4 voicings (close, inverted, open, open + bass).
+  - **Chord mode 2:** pad = the chord that fits the chosen key; slider = 5 richness levels; same
+    voicings. The key is chosen by a 3 s fast blink, then a tap on Pad 1–12.
+  - The HDIM rich levels use the 11th: {0,3,6,10,17}, {0,6,10,15,17}.
+  - Power-on pads in 20.0: 9 = normal, 10 = chord 1, 11 = chord 2, 12 = CC, 9 + 12 = knob
+    calibration, 1–8 = channel, 1 + 4 = update mode.
+- **20.0 test 1 (pre-release):**
+  - power-on with nothing held = always normal mode (the mode is no longer remembered);
+  - power-on Pad 9 = CC, 10 = chord 1, 11 = chord 2, 12 = **jam mode v1** (then a key choice);
+  - the clock is captured in `onWrite` (tempo from an 8-beat history, phase correction, free run at
+    92 BPM);
+  - BLE messages are batched, 4 per packet.
+  - Jam v1 (`Noise/jam.h`): knob = adventure, slider = speed; it improvises from the held pads.
+    The user rejected it musically: it sounded like a random walk and random stabs ("a kid toying
+    on a piano").
+
+### Test tooling built in the cloud container (not in the repo, except `jam-lab`)
+- **For v1** (scratchpad, not saved):
+  - a simulator with scenarios;
+  - chord-choice tables;
+  - a 200-bar stability run;
+  - a clock/jitter simulation extracted from `Noise.ino`;
+  - an FM-piano renderer with drums. The user said: no drums, keep a plain piano.
+- **For v2:** saved in `jam-lab/` on branch `claude/jam-v2-lab` (see above).
+
+### Other things made for the user
+- **The pinned Claude link page "NMSVE downloads"** (see the release section). It has:
+  - cards for the 3 newest versions, plus test versions marked as tests;
+  - a "Newest wireless update" button;
+  - a "Controller upload page" button (http://192.168.4.1);
+  - a features list.
+
+  The button overview was removed at the user's request.
+- **The Claude doc "Jam mode – the keys player's library"**, holding the researched vocabulary and
+  "Design so far".
+
 ## Jam mode: where it stands (as of 2026-12-13)
 
 The current main version is Noise 20.0. The test version 20.0 test 1 contains jam mode v1, which the
