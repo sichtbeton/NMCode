@@ -224,11 +224,11 @@ far"** holds every decision and the open questions. Read it first.
 
 | Control | Job |
 | --- | --- |
-| Pads 1–7 | The key's 7 chords; a press changes the chord instantly |
-| Pad 8 | Settings: hold it and turn the knob to choose the key (12 zones), or move the slider to choose the style (6 zones). A soft preview plays on each zone. A tap does nothing |
+| Pads 1–7 | The key's 7 chords. Hold a pad to play: that chord is where it starts, then it wanders by itself and comes back now and then (holding never locks it). Let go of all pads and it stops |
+| Pad 8 | Hold it and turn the knob to choose the key (12 zones), or move the slider to choose the style (6 zones); a soft preview plays on each zone. Taps = tap tempo when no clock comes in (90 BPM by default) |
 | Pads 9–12 | Moves: surprise chord, turnaround, walk-up, fill |
-| Knob | Fullness: plain chords, then richer colours, then moves and fills, then counter-melody, then lead |
-| Slider | Energy: loudness plus dynamic contrast, note length, busyness, laid back versus pushing |
+| Knob | The head, what it plays: linear → wild (5 steps) |
+| Slider | The hands, how it plays it: monotone → expressive |
 
 Styles (slider zones while pad 8 is held): neo-soul, gospel, soul, blues, jazz, funk. Neo-soul and
 funk come first.
@@ -297,6 +297,8 @@ were sent to the user (not in the repo).
   (https://claude.ai/artifact/Jn72Kwj3tgv2o4ChSZHEjk#e9efc535-f22e): idea and gain, target
   checks, controls, the playbook on three levels (arc every 8–16 bars, phrase every 1–4 bars,
   hands every note), a diagram, the plan, a research audit and the risks.
+- Details decided the same day: one MIDI channel; no sustain pedal; hold a pad to play, let go to
+  stop; tempo from the clock, else 90 BPM with tap tempo on pad 8.
 
 **Next steps:**
 1. Get the user's review of the Concept tab.
