@@ -47,6 +47,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 17.0 | Clean slate: stable base. Less battery while waiting, quick reconnect after a dropout, tidy-up |
 | Noise 18.0 | CC mode: pads CC 101–112 (momentary), slider CC 113, knob CC 100 (+ pad = CC 50–61). Replaces Z4CC |
 | Noise 19.0 | Slider and knob swapped: slider = velocity + CC 100 (+ pad = pad CC), knob = octave (CC 113 in CC mode) |
+| Noise 20.0 | Two chord modes: chord mode 1 (free neo-soul colors) and chord mode 2 (always fits a key). New power-on and menu pads |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
@@ -97,11 +98,26 @@ and upload it the same way.
 - **Slider:** CC 100; while a pad is held, CC 50–61 for that pad.
 - **Knob:** CC 113.
 
-**Both modes**
-- MIDI channel 1–8 works in both. The knob and slider learn their range by themselves and remember it.
-- **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = knob calibration (15 s, optional) ·
-  Pad 12 = CC mode on/off (green blinks 4× = on, 2× = off) · **Pad 1 + Pad 4 (2 s) = update mode**
-- **Hold 4 corners for 3 s:** menu (all notes off, then Pad 1–8 = channel, Pad 9 = calibration, Pad 12 = CC mode).
+**Chord mode 1 – free colors** (green LED off)
+- **Pads:** one chord each, root C to B (Pad 1 = C, Pad 12 = B), velocity 100.
+- **Slider:** 8 colors – maj9 · 6/9 · maj7#11 · m9 · m11 · 13 · 7#9 · 9sus4.
+- **Knob:** 4 voicings – close · inverted · open · open + bass note.
+
+**Chord mode 2 – always fits a key** (green LED off)
+- **Pads:** one chord each, root C to B; each pad gets the chord type that fits the chosen key.
+- **Slider:** 5 richness levels, from plain triad to rich extended chords.
+- **Knob:** the same 4 voicings.
+- Slider and knob send no MIDI in the chord modes.
+
+**All modes**
+- MIDI channel 1–8 works in all modes. The knob and slider learn their range by themselves and remember it.
+- **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = normal mode (green blinks 1×) ·
+  Pad 10 = chord mode 1 (2×) · Pad 11 = chord mode 2 with the last key (3×) · Pad 12 = CC mode (4×) ·
+  Pad 9 + Pad 12 = knob calibration (15 s, optional) · **Pad 1 + Pad 4 (2 s) = update mode**
+- **Hold 4 corners for 3 s:** menu (all notes off, then Pad 1–8 = channel, Pad 9 = normal, Pad 10 = chord mode 1,
+  Pad 11 = chord mode 2, Pad 12 = CC mode).
+- **Choosing the key (chord mode 2):** in the menu press Pad 11. Green blinks fast: within 3 s press the pad of the
+  key you want (Pad 1 = C … Pad 12 = B). Do nothing and the key stays as it was. Pick Pad 11 again any time to change the key.
 - All settings are stored and survive power-off and updates.
 
 ## Technical facts
