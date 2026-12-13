@@ -300,9 +300,15 @@ were sent to the user (not in the repo).
 - Details decided the same day: one MIDI channel; no sustain pedal; hold a pad to play, let go to
   stop; tempo from the clock, else 90 BPM with tap tempo on pad 8.
 
+**Jam 6.0 (built 2026-12-13)** is in `jam-lab/jam6.py` (a Python prototype, port-friendly), with
+`perform6.py` (takes) and `repeat6.py` (repetition, top-note and rub checks). Three mp3s were
+sent to the user (not in the repo): a neo-soul tour and a soul-jazz tour through the four corners
+of knob and slider, and 10 minutes hands-off. The research gaps (form over minutes, the wild end,
+expression) were filled from my own knowledge, not new web research. Waiting for the user's verdict.
+
 **Next steps:**
-1. Get the user's review of the Concept tab.
-2. Research the biggest gaps: form and arc over minutes, the wild end, expression (sustain pedal,
-   loudness arcs); then neo-soul and soul-jazz/blues in depth.
-3. Write the compendium as recipes (plain-words list in the doc first), then build Jam 6.0 after an OK.
-4. Only then move the engine into the firmware as a new test version.
+1. Get the user's verdict on Jam 6.0 by ear; tune from it (the user does not need to read the
+   Concept tab).
+2. Deepen the compendium where the ear says it is thin (more styles: gospel, blues, funk, jazz).
+3. Only then move the engine into the firmware as a new test version (C++ port, then a Noise
+   test release after an OK).

@@ -16,10 +16,19 @@ their name, e.g. `jam-3.0-neosoul-take.mp3`.
 | Jam 2.0 | This test lab: comps on the chord you press, knob = fullness, slider = energy. Too predictable, the same high note again and again |
 | Jam 3.0 | Plays in phrases with ideas and endings, remembers and develops them, plans the top notes, wanders through chords around your home chord, mood drifts by itself |
 | Jam 4.0 test 1 | New concept, first sketch: a phrase book of 13 hand-written neo-soul pieces strung together on one chord, calm → building → peak → settling every 8 bars (`jam4_test1.py`). Rejected: "always the same feel, the same notes, no real change" |
-| Jam 5.0 test 1 | Strategy change: three hand-written one-minute pieces, one per direction, with big changes inside (sections, chords, key, high/low, loud/soft): A soul-jazz blues, B funk groove, C moving harmony (`sketches5.py`). The user picks the direction that sounds alive |
+| Jam 5.0 test 1 | Strategy change: three hand-written one-minute pieces, one per direction, with big changes inside (sections, chords, key, high/low, loud/soft): A soul-jazz blues, B funk groove, C moving harmony (`sketches5.py`). The user picks the direction that sounds alive. Verdict: A and C "not good but OK enough", B not chosen |
+| Jam 6.0 | Back to a generator, built on the Concept tab of the library doc: it draws on a compendium of keys knowledge (chord paths, colours, voicings, comping rhythms, line rhythms and shapes, licks, endings, textures) on three levels: sections (texture, high/low, chord pace, build/calm/break), phrases (chord path from home and back, motif stated, varied, answered, recalled) and hands (voicing, rhythm, touch, timing). A freshness memory keeps a long take from repeating. Knob = the head (linear → wild), slider = the hands (monotone → expressive). Neo-soul and soul-jazz styles (`jam6.py`, Python for now) |
 
 ## Files
 
+- `jam6.py` is Jam 6.0, the player (Python for now, so the music can be tuned quickly; the tables
+  and logic are kept simple so they can move to C++ on the controller).
+- `perform6.py` holds the Jam 6.0 takes: a tour through the four corners of knob and slider for
+  neo-soul and for soul-jazz, and 10 minutes hands-off. Each take writes a `.csv` (notes), a
+  `.log` (what the player chose per section) and a `.chords` file.
+- `repeat6.py` checks a take: do any 4 bars come back far apart (should not), how much the top
+  note of the chords moves, how busy and loud each 16 bars are, and which long notes rub against
+  the chord.
 - `sketches5.py` is the Jam 5.0 test: three pieces written by hand, note by note, with a small
   notation (bar, beat, length, notes, loudness, hand). It writes one CSV per piece.
 - `jam4_test1.py` is the Jam 4.0 test: the phrase book idea in Python, one chord, 32 bars.
@@ -38,6 +47,14 @@ their name, e.g. `jam-3.0-neosoul-take.mp3`.
   through ffmpeg.
 
 ## Run
+
+Jam 6.0:
+
+```
+python3 perform6.py out
+python3 repeat6.py out/jam-6.0-neosoul-tour.csv 82
+python3 render2.py "out/jam-6.0-neosoul-tour.csv=out/jam-6.0-neosoul-tour.mp3"
+```
 
 Jam 5.0 test 1:
 
@@ -63,6 +80,37 @@ python3 look.py ns1_plain_soft.csv 80 8
 python3 clash.py
 python3 render2.py "ns1_plain_soft.csv=ns1.mp3"
 ```
+
+## Status (2026-12-13): Jam 6.0
+
+The user's direction after Jam 5.0: a generator that draws on all the keys knowledge, not a phrase
+book or sample player ("I just need it to not be repetitive"; they record long takes and sample
+from them). Decided: one MIDI channel, hold a chord pad to play (it starts there, then wanders and
+comes back), let go of all pads to stop, no sustain pedal, clock else 90 BPM with tap tempo on
+pad 8.
+
+How Jam 6.0 plays:
+
+- **Sections (4–16 bars), by themselves:** a texture (pad chords with inner movement, comping
+  cells, sparse call and answer, broken chords, sixths/thirds riffs, lines over left-hand chords,
+  octave melody, block chords), high or low on the keyboard, chord pace (slow, normal, fast), a
+  shape (build, calm, wave, steady, or a stop-time break).
+- **Chords:** a section takes one chord path from the home chord and back (sometimes two, as
+  A A B A). The knob opens the paths step by step: stay and vamps → common progressions →
+  secondary dominants, backdoor, borrowed, passing diminished, gospel 7-3-6 → tritone subs,
+  chromatic and mediant moves → side-slips, cycles, pedal points, altered chains and short key
+  changes.
+- **Phrases:** motifs from line rhythms and shapes, then repeated, moved up or down, changed at the
+  end, answered, cut into pieces or shifted in time; old motifs come back now and then. Licks from
+  the library, runs into the next phrase, fills, slides, tremolos, breaths.
+- **Hands (slider):** loudness and contrast, accents and ghost notes, swells, how busy the comping
+  and lines are, long ringing notes or short ones, laid back or pushing, rolls and splashes.
+- **Freshness memory:** textures, paths, comping cells, line rhythms, shapes, licks and endings
+  used lately become less likely, and the top note avoids notes it just used.
+
+Checks on the three takes (`repeat6.py`): no 4-bar stretch comes back anywhere far apart (most
+alike pair 0.14–0.32 on a 0–1 scale), 25–28 different top notes with none above 12%, and only
+1–3% of long notes rub against the chord, mostly in the wild parts.
 
 ## Status (2026-12-13): Jam 5.0 test 1
 
