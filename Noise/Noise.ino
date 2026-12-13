@@ -3,7 +3,7 @@
  * Hardware: DFRobot FireBeetle ESP32-WROOM-32 · ESP32 Arduino Core 2.0.17
  * Version name and change list: version.txt and README.md (built by GitHub Actions)
  * =========================================================================================
- * PLAYING (one mode at a time, chosen at power-on or in the menu)
+ * PLAYING (one mode at a time; switching on always starts in normal mode)
  * NORMAL MODE
  * - 12 pads send notes. Knob = 4 zones (octaves 1-4). Green LED on in zones 1 and 3.
  * - Slider = velocity for all pads and CC 100. While a pad is held: CC 50 + pad + zone*12.
@@ -15,17 +15,23 @@
  * CHORD MODE 2 "always fits" (green LED off)
  * - Pad = chord that fits the key. Slider = 5 richness levels. Knob = 4 voicings.
  * - Chords play at velocity 100. Slider and knob send nothing in chord modes.
+ * JAM MODE (jam.h; green LED blinks on the beat while playing)
+ * - Hold pads: an improviser plays phrases from those notes, in the key, in time with the
+ *   app's MIDI clock (own tempo 92 BPM without one). Let go = stop.
+ * - Knob = adventure (calm, even, tidy -> bold, jazzy, dynamic, loose). Slider = speed.
  * - Blue LED: blinking = not connected, on = connected (short blink every beat of MIDI clock).
  *
  * POWER-ON (hold while switching on)
- * - Pad 1-8 = MIDI channel 1-8 · Pad 9 = normal · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = CC
- *   (green blinks 1/2/3/4 times = normal/chord 1/chord 2/CC)
+ * - Nothing = normal mode · Pad 1-8 = MIDI channel 1-8
+ * - Pad 9 = CC · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = jam (green blinks 1/2/3/4 times)
+ *   Chord 2 and jam then ask for the key: green blinks fast, press the key's pad within 3 s
+ *   (Pad 1 = C ... Pad 12 = B; no press keeps the last key)
  * - Pad 9 + Pad 12 = knob calibration (15 s) · Pad 1 + Pad 4 (2 s) = update mode (ota_recovery.cpp)
- * - All settings are stored and survive power-off and updates.
+ * - Channel, key and knob/slider ranges are stored and survive power-off and updates.
  *
  * MENU (hold the 4 corner pads for 3 s while connected; all notes off first)
- * - Pad 1-8 = channel · Pad 9 = normal · Pad 10 = chord 1 · Pad 12 = CC
- * - Pad 11 = chord 2, then press the pad of the key (green blinks fast; 3 s without a press keeps the key)
+ * - Pad 1-8 = channel · Pad 9 = CC · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = jam
+ * - Choosing the mode you are in goes back to normal mode. Chord 2 and jam ask for the key.
  *
  * PINS
  * - Slider 36 · Knob 39 · LEDs blue 14, green 4
@@ -38,6 +44,7 @@
 #include <BLE2902.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
+#include "jam.h"
 
 // Version name, written by the cloud build (version.txt). Readable over Bluetooth.
 #if __has_include("build_info.h")
@@ -63,9 +70,9 @@ const uint8_t PAD_PINS[NUM_PADS] = { 16, 17, 18, 21, 19, 25, 22, 23, 27, 26, 35,
 
 Preferences prefs;
 uint8_t midiCh = 1;
-enum Mode : uint8_t { MODE_NORMAL = 0, MODE_CC = 1, MODE_CHORD1 = 2, MODE_CHORD2 = 3 };
-uint8_t mode = MODE_NORMAL;           // stored as "mode"
-uint8_t chordKey = 0;                 // chord mode 2 key: 0 = C ... 11 = B (stored as "key")
+enum Mode : uint8_t { MODE_NORMAL = 0, MODE_CC = 1, MODE_CHORD1 = 2, MODE_CHORD2 = 3, MODE_JAM = 4 };
+uint8_t mode = MODE_NORMAL;           // not stored: switching on always starts in normal mode
+uint8_t chordKey = 0;                 // key for chord mode 2 and jam: 0 = C ... 11 = B (stored as "key")
 bool isChordMode() { return mode == MODE_CHORD1 || mode == MODE_CHORD2; }
 
 
@@ -99,6 +106,9 @@ uint8_t packet[5] = { 0x80, 0x80, 0x00, 0x00, 0x00 };
 uint8_t clockCount = 0;
 volatile unsigned long lastClockBlink = 0;
 volatile bool clockBlinkState = false;
+// For jam mode: clock ticks counted from the app's Start, and when each beat arrived
+volatile uint32_t clkTicks = 0xFFFFFFFF;
+volatile uint32_t clkBeatNum = 0, clkBeatUs = 0, clkLastMs = 0;
 
 // --- KNOB ENGINE ---
 // Trimmed mean: sort the samples, average the middle half. Removes ADC spikes.
@@ -319,10 +329,20 @@ class NMSVECharacteristicCB : public BLECharacteristicCallbacks {
       if (!(b & 0x80)) continue;                    // data byte
       if (i + 1 < len && ((uint8_t)rx[i + 1] & 0x80)) {
         i++;                                        // b was a timestamp; next is the status
-        if ((uint8_t)rx[i] == 0xF8 && ++clockCount >= 24) {
-          clockCount = 0;
-          lastClockBlink = millis();
-          clockBlinkState = true;
+        uint8_t st = (uint8_t)rx[i];
+        if (st == 0xF8) {
+          uint32_t tk = clkTicks + 1;
+          clkTicks = tk;
+          clkLastMs = millis();
+          if (tk % 24 == 0) { clkBeatUs = micros(); clkBeatNum = tk / 24; }
+          if (++clockCount >= 24) {
+            clockCount = 0;
+            lastClockBlink = millis();
+            clockBlinkState = true;
+          }
+        } else if (st == 0xFA) {                    // Start: the next tick is beat 1
+          clkTicks = 0xFFFFFFFF;
+          clockCount = 23;
         }
       }
     }
@@ -393,6 +413,8 @@ void releaseChord(uint8_t pad) {
   sendNotes(nOFF, off, cnt, 0);
 }
 
+void jamStop();
+
 void triggerPanic() {
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     if (padState[i] != HIGH) continue;
@@ -400,7 +422,148 @@ void triggerPanic() {
     else sendMidi(padOffStat[i], padOffNote[i], 0);
   }
   memset(noteRef, 0, sizeof(noteRef));
+  jamStop();
   sendMidi(sCC, 123, 0);
+}
+
+// --- JAM MODE GLUE ---
+jam::Engine jamEng;
+uint16_t jamHeld = 0;                   // pads held (bit = pad)
+int8_t jamFirst = -1;                   // pad pressed first
+uint32_t jamStep = 0;                   // next 16th step of the beat grid
+uint32_t jamNextUs = 0;                 // when it is due
+uint32_t jamStepUs = 163043;            // 16th length (92 BPM until the app sends a clock)
+uint32_t jamLastBeat = 0xFFFFFFFF;
+uint32_t jamBeatHist[8], jamBeatHistNum[8];   // the last 8 beats: tempo over 2 bars is steady
+uint8_t jamBeatHistN = 0;
+bool jamBeatLed = false;
+const int32_t JAM_LEAD_US = 10000;      // play 10 ms early on a clock (Bluetooth delay both ways)
+
+// Notes that happen together go out together (up to 4 per Bluetooth message)
+uint8_t jamBuf[4][3];
+uint8_t jamBufN = 0;
+
+void jamFlush() {
+  if (!jamBufN) return;
+  if (connected) {
+    uint8_t buf[17], b = 0;
+    uint16_t ts = millis() & 0x1FFF;
+    buf[b++] = 0x80 | (ts >> 7);
+    for (uint8_t k = 0; k < jamBufN; k++) {
+      buf[b++] = 0x80 | (ts & 0x7F);
+      buf[b++] = jamBuf[k][0]; buf[b++] = jamBuf[k][1]; buf[b++] = jamBuf[k][2];
+    }
+    pChar->setValue(buf, b);
+    pChar->notify();
+  }
+  jamBufN = 0;
+}
+
+void jamOut(uint8_t n, uint8_t v) {
+  if (jamBufN == 4) jamFlush();
+  jamBuf[jamBufN][0] = v ? nON : nOFF; jamBuf[jamBufN][1] = n; jamBuf[jamBufN][2] = v;
+  jamBufN++;
+}
+
+void jamTick() {
+  uint32_t nowUs = micros();
+  // Follow the app's tempo: smooth the beat length, gently pull the grid onto its beats
+  uint32_t b = clkBeatNum, bUs = clkBeatUs;
+  if (b != jamLastBeat && millis() - clkLastMs < 1500) {
+    bool snap = false;
+    if (jamLastBeat == 0xFFFFFFFF || b <= jamLastBeat || b - jamLastBeat > 4) jamBeatHistN = 0;   // start / gap
+    uint8_t slot = jamBeatHistN < 8 ? jamBeatHistN : 7;
+    if (jamBeatHistN >= 8) for (uint8_t i = 0; i < 7; i++) { jamBeatHist[i] = jamBeatHist[i + 1]; jamBeatHistNum[i] = jamBeatHistNum[i + 1]; }
+    jamBeatHist[slot] = bUs; jamBeatHistNum[slot] = b;
+    if (jamBeatHistN < 8) jamBeatHistN++;
+    if (jamBeatHistN >= 2) {
+      uint8_t last = jamBeatHistN - 1;
+      // newest two beats tell a tempo change quickly, the whole history tells it precisely
+      float quick = (float)(jamBeatHist[last] - jamBeatHist[last - 1]) / (float)(jamBeatHistNum[last] - jamBeatHistNum[last - 1]) / 4.0f;
+      float steady = (float)(jamBeatHist[last] - jamBeatHist[0]) / (float)(jamBeatHistNum[last] - jamBeatHistNum[0]) / 4.0f;
+      float cur = (float)jamStepUs;
+      if (quick > 40000.0f && quick < 500000.0f && (quick > cur * 1.12f || quick < cur * 0.88f) &&
+          jamBeatHistN >= 3) {
+        // clearly a new tempo (two beats agree): jump, and forget the old beats
+        float q2 = (float)(jamBeatHist[last - 1] - jamBeatHist[last - 2]) / (float)(jamBeatHistNum[last - 1] - jamBeatHistNum[last - 2]) / 4.0f;
+        if (q2 > quick * 0.85f && q2 < quick * 1.15f) {
+          jamStepUs = (uint32_t)((quick + q2) * 0.5f);
+          jamBeatHist[0] = jamBeatHist[last - 1]; jamBeatHistNum[0] = jamBeatHistNum[last - 1];
+          jamBeatHist[1] = jamBeatHist[last]; jamBeatHistNum[1] = jamBeatHistNum[last];
+          jamBeatHistN = 2;
+          snap = true;                          // and line the grid up with this beat
+        }
+      } else if (steady > 40000.0f && steady < 500000.0f) {
+        jamStepUs = (uint32_t)(cur + (steady - cur) * 0.5f);
+      }
+    }
+    jamLastBeat = b;
+    int32_t want = (int32_t)(bUs - JAM_LEAD_US);
+    int64_t predicted = (int64_t)(int32_t)jamNextUs + (int64_t)(int32_t)(b * 4 - jamStep) * (int64_t)jamStepUs;
+    int64_t err = (int64_t)want - predicted;
+    int64_t stepLen = jamStepUs;
+    if (snap || err > stepLen * 4 || err < -stepLen * 4) {
+      // far off: line up on the beat; behind by under a 16th: skip notes rather than replay them
+      uint32_t now0 = micros();
+      jamStep = b * 4; jamNextUs = (uint32_t)want;
+      while ((int32_t)(now0 - jamNextUs) > (int32_t)(stepLen / 2)) { jamStep++; jamNextUs += jamStepUs; }
+    }
+    else if (err > stepLen || err < -stepLen) jamNextUs += (int32_t)(err / 2);
+    else jamNextUs += (int32_t)(err / 3);
+  }
+  // Far behind (after the menu, a reconnect): skip ahead quietly instead of rushing
+  int32_t behind = (int32_t)(nowUs - jamNextUs);
+  if (behind > (int32_t)jamStepUs * 2) {
+    uint32_t k = (uint32_t)behind / jamStepUs;
+    jamStep += k; jamNextUs += k * jamStepUs;
+  }
+  // Steps that are due
+  uint8_t guard = 0;
+  while ((int32_t)(nowUs - jamNextUs) >= 0 && guard++ < 4) {
+    jamEng.setControls(knob.midi, slider.midi);
+    jamEng.step(jamStep, millis(), jamStepUs / 1000.0f);
+    jamBeatLed = jamEng.isPlaying() && (jamStep & 3) == 0;
+    jamStep++;
+    jamNextUs += jamStepUs;
+  }
+  if ((int32_t)(nowUs - (jamNextUs - jamStepUs)) > (int32_t)(jamStepUs / 3)) jamBeatLed = false;
+  jamEng.service(millis());
+  jamFlush();
+}
+
+void jamStop() {
+  jamEng.stopAll();
+  jamFlush();
+  jamHeld = 0; jamFirst = -1;
+  jamEng.setHeld(0, -1);
+}
+
+// Power-on: choose the key (chord mode 2 and jam). Green blinks fast; no press keeps the key.
+void chooseKeyAtStart() {
+  unsigned long t0 = millis();
+  while (millis() - t0 < 10000) {               // first let go of the mode pad
+    esp_task_wdt_reset();
+    bool any = false;
+    for (uint8_t i = 0; i < NUM_PADS; i++) if (readPad(i) == HIGH) any = true;
+    if (!any) break;
+    delay(10);
+  }
+  delay(50);
+  t0 = millis();
+  while (millis() - t0 < 3000) {
+    esp_task_wdt_reset();
+    digitalWrite(LED_GREEN, (millis() / 100) % 2);
+    for (uint8_t i = 0; i < NUM_PADS; i++) {
+      if (readPad(i) == HIGH) {
+        chordKey = i; prefs.putUChar("key", i);
+        digitalWrite(LED_GREEN, HIGH); delay(300);
+        t0 = millis() - 3000;                   // done
+        break;
+      }
+    }
+    delay(5);
+  }
+  digitalWrite(LED_GREEN, LOW);
 }
 
 void runCalibration() {
@@ -443,25 +606,23 @@ void setup() {
 
   prefs.begin("nmsve", false);
   
-  // Older versions stored only "CC mode on/off": carry it over once
-  if (prefs.isKey("ccmode")) {
-    if (!prefs.isKey("mode")) prefs.putUChar("mode", prefs.getBool("ccmode", false) ? MODE_CC : MODE_NORMAL);
-    prefs.remove("ccmode");
-  }
+  chordKey = prefs.getUChar("key", 0) % 12;
 
-  int8_t pick = -1;                             // Pad 9-12 = mode
+  // Pad 9-12 = mode (nothing held = normal mode)
+  int8_t pick = -1;
   if (readPad(8) == HIGH && readPad(11) == HIGH) {
     runCalibration();                           // Pad 9 + Pad 12 = knob calibration
-  } else if (readPad(8) == HIGH) pick = MODE_NORMAL;
+  } else if (readPad(8) == HIGH) pick = MODE_CC;
   else if (readPad(9) == HIGH) pick = MODE_CHORD1;
   else if (readPad(10) == HIGH) pick = MODE_CHORD2;
-  else if (readPad(11) == HIGH) pick = MODE_CC;
+  else if (readPad(11) == HIGH) pick = MODE_JAM;
   if (pick >= 0) {
-    prefs.putUChar("mode", (uint8_t)pick);
-    uint8_t blinks = pick == MODE_NORMAL ? 1 : pick == MODE_CHORD1 ? 2 : pick == MODE_CHORD2 ? 3 : 4;
+    mode = (uint8_t)pick;
+    uint8_t blinks = pick == MODE_CC ? 1 : pick == MODE_CHORD1 ? 2 : pick == MODE_CHORD2 ? 3 : 4;
     for (int i = 0; i < blinks; i++) {
       digitalWrite(LED_GREEN, HIGH); delay(150); digitalWrite(LED_GREEN, LOW); delay(150);
     }
+    if (pick == MODE_CHORD2 || pick == MODE_JAM) chooseKeyAtStart();
   } else if (readPad(8) == LOW && readPad(11) == LOW) {
     for (uint8_t i = 0; i < 8; i++) {
       if (readPad(i) == HIGH) {
@@ -473,19 +634,21 @@ void setup() {
   }
 
   // Remove knob settings left over from older versions (other scales, unused)
-  const char *oldKeys[] = { "min", "max", "kmin", "kmax", "vmin", "vmax", "z4cc" };
+  const char *oldKeys[] = { "min", "max", "kmin", "kmax", "vmin", "vmax", "z4cc", "ccmode", "mode" };
   for (const char *k : oldKeys) if (prefs.isKey(k)) prefs.remove(k);
 
   midiCh = prefs.getUChar("ch", 1);
-  mode = prefs.getUChar("mode", MODE_NORMAL);
-  if (mode > MODE_CHORD2) mode = MODE_NORMAL;
-  chordKey = prefs.getUChar("key", 0) % 12;
   knob.load();
   slider.load();
 
   nON = 0x90 + (midiCh - 1);
   nOFF = 0x80 + (midiCh - 1);
   sCC = 0xB0 + (midiCh - 1);
+
+  jamEng.out = jamOut;
+  jamEng.seed(esp_random());
+  jamEng.setKey(chordKey);
+  jamNextUs = micros();
 
   advStart = millis();
 
@@ -537,6 +700,7 @@ void loop() {
 
   if (!connected) {
     handleSmartAdvertising();
+    if (jamEng.isPlaying()) { jamEng.silentReset(); jamBufN = 0; }   // notes can't be sent: forget them
     digitalWrite(LED_BLUE, (millis() / 1000) % 2);
     delay(20);  // nothing to do while waiting: save battery
   } else {
@@ -578,6 +742,7 @@ void handleButtons() {
     if (changed[i] && nextStates[i] == LOW) {
       if (chordLen[i]) releaseChord(i);
       else sendMidi(padOffStat[i], padOffNote[i], 0);
+      jamHeld &= ~(1u << i);
       padState[i] = LOW;
     }
   }
@@ -585,7 +750,11 @@ void handleButtons() {
   // 3. Presses (note ons)
   for (uint8_t i = 0; i < NUM_PADS; i++) {
     if (changed[i] && nextStates[i] == HIGH) {
-      if (isChordMode()) {
+      if (mode == MODE_JAM) {
+        padOffStat[i] = 0;                       // the improviser plays; pads only choose notes
+        if (!jamHeld) jamFirst = i;
+        jamHeld |= 1u << i;
+      } else if (isChordMode()) {
         padOffStat[i] = 0;
         playChord(i);
       } else if (mode == MODE_CC) {
@@ -599,6 +768,11 @@ void handleButtons() {
       }
       padState[i] = HIGH;
     }
+  }
+
+  if (mode == MODE_JAM) {
+    jamEng.setHeld(jamHeld, jamFirst);
+    jamTick();
   }
 }
 
@@ -621,6 +795,13 @@ void handleRotary() {
   for (int i = 0; i < 16; i++) { s[i] = analogRead(PIN_SLIDER); delayMicroseconds(20); }
   slider.update(trimmedMean(s, 16));
   if (slider.midi == lastSliderValue) slider.saveIfWider();
+
+  if (mode == MODE_JAM) {
+    // Jam mode: knob = adventure, slider = speed (read in jamTick). Nothing is sent.
+    digitalWrite(LED_GREEN, jamBeatLed);
+    lastKnobValue = knob.midi; lastSliderValue = slider.midi;
+    return;
+  }
 
   if (isChordMode()) {
     // Chord modes: slider = color / richness, knob = voicing. Nothing is sent.
@@ -670,7 +851,9 @@ bool keyStep = false;                   // menu: waiting for the key (after Pad 
 unsigned long keyStepStart = 0;
 
 void setMode(uint8_t m) {
-  mode = m; prefs.putUChar("mode", m);
+  if (m == mode) m = MODE_NORMAL;               // choosing the mode you are in = back to normal
+  jamStop();
+  mode = m;
   lastSliderValue = 255; lastKnobValue = 255;  // send current positions right away
 }
 
@@ -679,11 +862,11 @@ void handleMenuMode() {
   for (uint8_t i = 0; i < NUM_PADS; i++) if (readPad(i) == HIGH) anyPressed = true;
 
   if (keyStep) {
-    // Choose the key for chord mode 2: green blinks fast
+    // Choose the key (chord mode 2, jam): green blinks fast
     digitalWrite(LED_BLUE, LOW); digitalWrite(LED_GREEN, (millis() / 100) % 2);
     if (!menuReady) { if (!anyPressed) { menuReady = true; keyStepStart = millis(); } return; }
     for (uint8_t i = 0; i < NUM_PADS; i++) {
-      if (readPad(i) == HIGH) { chordKey = i; prefs.putUChar("key", i); keyStep = false; exitMenu(); return; }
+      if (readPad(i) == HIGH) { chordKey = i; prefs.putUChar("key", i); jamEng.setKey(i); keyStep = false; exitMenu(); return; }
     }
     if (millis() - keyStepStart > 3000) { keyStep = false; exitMenu(); }   // keep the key
     return;
@@ -698,10 +881,15 @@ void handleMenuMode() {
       exitMenu(); return;
     }
   }
-  if (readPad(8) == HIGH) { setMode(MODE_NORMAL); exitMenu(); return; }
+  if (readPad(8) == HIGH) { setMode(MODE_CC); exitMenu(); return; }
   if (readPad(9) == HIGH) { setMode(MODE_CHORD1); exitMenu(); return; }
-  if (readPad(10) == HIGH) { setMode(MODE_CHORD2); keyStep = true; menuReady = false; return; }
-  if (readPad(11) == HIGH) { setMode(MODE_CC); exitMenu(); return; }
+  for (uint8_t p = 10; p <= 11; p++) {
+    if (readPad(p) == HIGH) {
+      setMode(p == 10 ? MODE_CHORD2 : MODE_JAM);
+      if (mode == MODE_NORMAL) { exitMenu(); return; }
+      keyStep = true; menuReady = false; return;
+    }
+  }
 }
 
 void exitMenu() {

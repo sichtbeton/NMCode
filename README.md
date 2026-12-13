@@ -48,6 +48,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 18.0 | CC mode: pads CC 101–112 (momentary), slider CC 113, knob CC 100 (+ pad = CC 50–61). Replaces Z4CC |
 | Noise 19.0 | Slider and knob swapped: slider = velocity + CC 100 (+ pad = pad CC), knob = octave (CC 113 in CC mode) |
 | Noise 20.0 | Two chord modes: chord mode 1 (free neo-soul colors) and chord mode 2 (always fits a key). New power-on and menu pads |
+| Noise 20.0 test 1 | Test: jam mode (an improviser on Pad 12). Switching on always starts in normal mode; Pad 9 = CC. See "Test: jam mode" below |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
@@ -119,6 +120,25 @@ and upload it the same way.
 - **Choosing the key (chord mode 2):** in the menu press Pad 11. Green blinks fast: within 3 s press the pad of the
   key you want (Pad 1 = C … Pad 12 = B). Do nothing and the key stays as it was. Pick Pad 11 again any time to change the key.
 - All settings are stored and survive power-off and updates.
+
+## Test: jam mode (Noise 20.0 test 1)
+
+Only in the test version. Everything else plays exactly as in 20.0, except how modes are chosen:
+
+- **Switching on with nothing held = normal mode, every time** (the mode is no longer remembered).
+- **Hold on power-on:** Pad 9 = CC mode (green 1×) · Pad 10 = chord mode 1 (2×) · Pad 11 = chord mode 2 (3×) ·
+  Pad 12 = **jam mode** (4×). Chord mode 2 and jam mode then blink fast for 3 s: tap the key's pad
+  (Pad 1 = C … Pad 12 = B), or nothing to keep the last key. Channel, calibration and update mode as before.
+- **Menu:** Pad 9 = CC · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = jam. Choosing the mode you are already in = back to normal.
+
+**Jam mode**
+- **Hold pads:** it improvises from those notes, in your key, in time with the app (it follows the app's MIDI clock;
+  without one it plays at 92 BPM). **Let go:** it stops. Change the pads and it follows, finding a musical way to the new chord.
+- **Knob = adventure.** Left: calm, simple, even loudness, tidy timing, repeats its idea. Right: bold and jazzy —
+  passing notes, blue notes, turnarounds (two-five, back door, passing chords), soul runs, big dynamics, loose swing.
+- **Slider = speed**, from slow and sparse to fast and packed.
+- Green LED blinks on the beat while it plays. Slider and knob send no MIDI.
+- The engine is in [`Noise/jam.h`](Noise/jam.h).
 
 ## Technical facts
 

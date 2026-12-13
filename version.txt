@@ -1,2 +1,2 @@
-20.0
-Chord modes: chord mode 1 (free colors) and chord mode 2 (always fits a key). New power-on and menu pads
+20.0 test 1
+Test: jam mode (improviser on Pad 12). Power-on always starts in normal mode, Pad 9 = CC
