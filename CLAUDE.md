@@ -280,7 +280,27 @@ or neo-soul, neo-jazz").
 direction, with big changes inside: A soul-jazz blues, B funk groove, C moving harmony. The mp3s
 were sent to the user (not in the repo).
 
+**Jam 5.0 test 1 verdict:** A and C "not good but OK enough", B not chosen.
+
+**Direction fixed on 2026-12-13 (the user's own words matter here):**
+- Jam mode is a generator that draws on a compendium of keys knowledge (jazz, gospel, blues, soul,
+  funk, neo-soul). It is **not** a phrase book or a set of hand-written parts played back in
+  different orders: "we're just moving into a sample player, which is not the intention".
+- The user records long takes and samples from them, so the hard requirement is that it never gets
+  repetitive. Smooth joins and a composed long form matter less.
+- **Knob = the head, what it plays: linear → wild** (chord paths, colours, tension, notes outside
+  the key, lines and lead, surprises). **Slider = the hands, how it plays it: monotone →
+  expressive** (loudness and contrast, accents and ghost notes, swells, sparse or busy rhythm, note
+  length, timing). High or low on the keyboard, texture and sections move by themselves.
+- Jam 3.0's knob never got wild and its slider was mostly soft → loud; both added "more notes".
+- The full concept is the **"Concept" tab** of the library doc
+  (https://claude.ai/artifact/Jn72Kwj3tgv2o4ChSZHEjk#e9efc535-f22e): idea and gain, target
+  checks, controls, the playbook on three levels (arc every 8–16 bars, phrase every 1–4 bars,
+  hands every note), a diagram, the plan, a research audit and the risks.
+
 **Next steps:**
-1. Get the user's choice among the three Jam 5.0 test 1 sketches (A, B, C or a mix).
-2. Talk through how a player could make music like the chosen sketch, then build it after an OK.
-3. Only then move the engine into the firmware as a new test version.
+1. Get the user's review of the Concept tab.
+2. Research the biggest gaps: form and arc over minutes, the wild end, expression (sustain pedal,
+   loudness arcs); then neo-soul and soul-jazz/blues in depth.
+3. Write the compendium as recipes (plain-words list in the doc first), then build Jam 6.0 after an OK.
+4. Only then move the engine into the firmware as a new test version.
