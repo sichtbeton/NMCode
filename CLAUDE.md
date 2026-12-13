@@ -12,6 +12,9 @@ This file is the hand-over between chats. Read it fully before doing anything.
 - **Talk before coding.** Explain the plan, the risk and the options, then wait for an OK before
   editing code or pushing. They have said: "I don't want to break what's working."
 - Ask before outward actions (push to `main`, releases).
+- **Jam mode has its own version numbers, like the firmware: every change is a new number.** A fix
+  or tweak bumps the decimal (Jam 3.0 → 3.1), a new feature the whole number (→ 4.0). The mp3
+  examples carry the number (`jam-3.0-neosoul-take.mp3`), and `jam-lab/README.md` keeps the list.
 
 ## Repo layout
 
@@ -21,7 +24,8 @@ This file is the hand-over between chats. Read it fully before doing anything.
   against `.github/ota_recovery.sha256`.
 - `version.txt`: line 1 is the version, line 2 is a plain-words description. Changing it triggers a build.
 - `README.md`: the user-facing manual and version table (keep it in plain words).
-- `jam-lab/` (only on branch `claude/jam-v2-lab`): the jam mode v2 test bench. See below.
+- `jam-lab/` (on the side branches `claude/jam-v2-lab` and `claude/hopeful-maxwell-glpe6t`, not on
+  `main`): the jam mode test bench. See below.
 - `archive/`: the original NMCode and a frozen Noise 14.2. `docs/`: one-time Mac USB flashing.
 
 ## Build, release and install
@@ -250,14 +254,18 @@ The user listens to the mp3 examples and judges by ear. Keep the simple piano so
 - The knob and slider set a centre the player roams around.
 - Human detail throughout: strums and rolls, push and pull, swells, varied note lengths, blue notes.
 
-**Open questions to settle with the user before building:**
-1. Who chooses the chords? (A) the pads, or (B) a pad sets home and the player wanders and
-   reharmonises; the knob controls how adventurous it gets and the pads steer. B is recommended.
-2. Should the mood drift by itself? Yes is recommended.
+**Decided on 2026-12-13 (both "B"):**
+1. Chords: the pad you press is home; the player moves to other chords by itself along known
+   routes and comes back. How far it wanders follows the knob. Pads 9–12 keep their jobs.
+2. Mood: it drifts by itself (gentle, fixed amount) around the knob and slider.
+
+**Jam 3.0 (built 2026-12-13)** is in `jam-lab/jam3.h` on branch `claude/hopeful-maxwell-glpe6t`,
+with `perform3.cpp` (long takes), `variety.py` (top-note check) and four mp3 examples rendered for
+the user (not in the repo). `jam-lab/README.md` describes how it plays. Not confirmed with the user
+yet: a held chord pad keeps the player on that chord, and the player keeps playing after the pads
+are released (the clock stop would end it).
 
 **Next steps:**
-1. Answer the open questions.
-2. Rewrite the design in the doc.
-3. Rebuild the engine in `jam-lab`.
-4. Make new mp3 examples and iterate by ear.
-5. Only then move the engine into the firmware as a new test version.
+1. Get the user's verdict on the Jam 3.0 mp3s and iterate by ear (Jam 3.1, 3.2 ...).
+2. Build the other styles (gospel, soul, blues, jazz).
+3. Only then move the engine into the firmware as a new test version.
