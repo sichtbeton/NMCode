@@ -50,6 +50,7 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 20.0 | Two chord modes: chord mode 1 (free neo-soul colors) and chord mode 2 (always fits a key). New power-on and menu pads |
 | Noise 20.0 test 1 | Test: jam mode (an improviser on Pad 12). Switching on always starts in normal mode; Pad 9 = CC |
 | Noise 21.0 | Jam mode (Jam 7.0, six styles). Knob read plainly and fast, no calibration. Normal mode starts at C1. CC mode has 4 pages. Remembers the mode |
+| Noise 21.1 | Knob: a small dead zone at each end again, and the knob learns its own ends, so the 4 zones are even (zone 1 was too small in 21.0) |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
@@ -138,8 +139,9 @@ and upload it the same way.
 
 **All modes**
 - MIDI channel 1–8 works in all modes.
-- **The knob is read as it is:** plain quarters of the turn, no calibration, nothing to learn. The slider learns its
-  range by itself and remembers it.
+- **The knob is read as it is**, with a small dead zone at each end. It learns where its ends are by itself:
+  after an update, turn it all the way left and right once (rest a second at each end). It remembers that.
+  The slider also learns its range by itself and remembers it.
 - **Switching on with nothing held = the mode you used last.** Green blinks calmly to show it: CC mode 1×,
   chord mode 1 2×, chord mode 2 3×, jam mode 4×, normal mode no blinks.
 - **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = CC mode · Pad 10 = chord mode 1 ·

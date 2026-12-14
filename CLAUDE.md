@@ -93,9 +93,17 @@ This file is the hand-over between chats. Read it fully before doing anything.
   power-on = CC/chord 1/chord 2/jam; calm green blinks show the mode (CC 1, chord 1 2, chord 2 3,
   jam 4, normal none). Back to normal = choose the current mode's pad in the menu. No knob
   calibration any more (old "rmin"/"rmax" keys are removed at boot).
-- **Knob since 21.0:** read as it is. 8 quick raw readings averaged, mapped straight onto 0..127
-  over the whole 0..4095; zones are plain quarters with a 24-step gap at each border (`struct Knob`).
-  No stored range, no end zones, no dead band, no prediction. The user asked for exactly this.
+- **Knob since 21.1:** read as it is: 8 quick raw readings averaged, nothing smoothed over time,
+  no dead band, no prediction. Its ends are learned automatically (a reading beyond the known end
+  for 0.2 s moves it; stored as NVS "klo"/"khi"; default 250..3850 until 1500 steps are learned).
+  5% dead zone at each end, the rest split into 4 equal zones with a 24-step gap (`struct Knob`).
+  21.0 had no learned ends and no dead zones: zone 1 became very small, so the user asked for the
+  dead zones back.
+- **The knob's 1–2 s delay (user-tested on 2026-12-14):** the green LED switches 1–2 s after the
+  hand stops. The code reads ~500×/s with no time smoothing; the pads (same loop) and the slider
+  (same chip, more code) are fast. So the delay is in the signal before the chip; its cause is
+  unknown (the case is sealed). The user decided to live with it: "just put some dead zones in the
+  beginning and the end, and that's it". Do not reopen it unless asked.
 - **Normal mode** lowest zone: Pad 1 = MIDI 24 (the user's app calls it C1).
 - **CC mode** since 21.0: the knob picks 4 pages (CC 101–112, 14–25, 26–37, 38–49; green on in pages
   1 and 3) and sends nothing itself. Slider CC 100, pad held = CC 50 + pad + page×12.

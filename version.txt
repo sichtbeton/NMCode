@@ -1,2 +1,2 @@
-21.0
-Jam mode (6 styles), fast plain knob, octaves from C1, CC mode with 4 pages, remembers the mode
+21.1
+Knob: small dead zone at each end again, ends learned by themselves

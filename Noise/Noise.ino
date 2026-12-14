@@ -37,8 +37,10 @@
  * - At every power-on, green blinks calmly to show the mode: CC 1, chord 1 2, chord 2 3, jam 4
  *   times; normal mode no blinks.
  * - Pad 1 + Pad 4 (2 s) = update mode (ota_recovery.cpp)
- * - Mode, channel, key, jam style and the slider range are stored and survive power-off and updates.
- * - The knob is read as it is (no calibration, no stored range).
+ * - Mode, channel, key, jam style and the knob and slider ends are stored and survive power-off
+ *   and updates.
+ * - The knob is read as it is, with a small dead zone at each end. Its ends are learned by
+ *   themselves: after an update, turn it all the way left and right once.
  *
  * MENU (hold the 4 corner pads for 3 s while connected; all notes off first)
  * - Pad 1-8 = channel · Pad 9 = CC · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = jam
@@ -197,22 +199,54 @@ struct Fader {
   }
 };
 
-// Knob: read as it is. A few quick readings averaged, mapped straight onto 0..127 over the whole
-// reading (0..4095). No learned range, no end zones, no dead band, no smoothing over time.
-// Its 4 zones (octaves, CC pages, voicings) are plain quarters of the turn, with a tiny gap at
-// each border so a knob resting right on a border does not flip back and forth.
-const int KNOB_ZONE_GAP = 24;           // ADC steps (0.6% of the turn)
+// Knob: read as it is (a few quick readings averaged, nothing smoothed over time).
+// Its two ends are learned by itself: the lowest and highest readings the knob stays at (stored,
+// so one full turn each way after an update is enough). A small dead zone at each end (5% of that
+// range) always gives the end value; the rest is split into 4 equal zones (octaves, CC pages,
+// voicings), with a tiny gap at each border so a knob resting on a border does not flip.
+const int KNOB_ZONE_GAP = 24;           // ADC steps (0.6% of the full reading)
+const int KNOB_END_PCT = 5;             // dead zone at each end, % of the learned range
 struct Knob {
   int raw = 0;                          // 0..4095
   uint8_t midi = 0;                     // 0..127
   uint8_t zone = 0;                     // 0..3
+  int lo = 4095, hi = 0;                // learned ends (nothing learned yet)
+  int savedLo = 4095, savedHi = 0;
+  unsigned long outSince = 0, lastSave = 0;
+
+  void load() { lo = prefs.getInt("klo", 4095); hi = prefs.getInt("khi", 0); savedLo = lo; savedHi = hi; }
+
   void update(int r) {
     raw = r;
-    midi = (uint8_t)((r * 127L + 2047) / 4095);
-    // Stay in the current quarter while the reading is inside it (or within the tiny gap
-    // past its borders); otherwise take the quarter the reading is in.
-    if (r < zone * 1024 - KNOB_ZONE_GAP || r >= (zone + 1) * 1024 + KNOB_ZONE_GAP)
-      zone = (uint8_t)(r >> 10);
+    // A reading beyond the known ends for 0.2 s moves that end out (a single glitch never does)
+    if (r < lo || r > hi) {
+      if (outSince == 0) outSince = millis() | 1;
+      else if (millis() - outSince > 200) {
+        if (r < lo) lo = r;
+        if (r > hi) hi = r;
+        outSince = 0;
+      }
+    } else outSince = 0;
+    int a = lo, b = hi;
+    if (b - a < 1500) { a = 250; b = 3850; }   // ends not learned yet: a safe guess
+    int dz = (b - a) * KNOB_END_PCT / 100;
+    a += dz; b -= dz;                          // the part between the dead zones
+    int width = b - a, p = r - a;
+    int pc = p < 0 ? 0 : (p > width ? width : p);
+    midi = (uint8_t)((pc * 127L + width / 2) / width);
+    int w = width / 4;
+    int cand = pc / w; if (cand > 3) cand = 3;
+    // Stay in the current zone while the reading is inside it (or within the tiny gap
+    // past its borders); otherwise take the zone the reading is in.
+    if (p < zone * w - KNOB_ZONE_GAP || p >= (zone + 1) * w + KNOB_ZONE_GAP) zone = (uint8_t)cand;
+  }
+
+  // Remember wider ends after power-off (rare: only when they moved out, at most every 5 s)
+  void saveIfWider() {
+    if (lo >= savedLo - 20 && hi <= savedHi + 20) return;
+    if (millis() - lastSave < 5000) return;
+    prefs.putInt("klo", lo); prefs.putInt("khi", hi);
+    savedLo = lo; savedHi = hi; lastSave = millis();
   }
 };
 Knob knob;
@@ -737,6 +771,7 @@ void setup() {
   for (const char *k : oldKeys) if (prefs.isKey(k)) prefs.remove(k);
 
   midiCh = prefs.getUChar("ch", 1);
+  knob.load();
   slider.load();
 
   nON = 0x90 + (midiCh - 1);
@@ -883,6 +918,7 @@ void handleRotary() {
     handleButtons();
   }
   knob.update((int)(sum / 8));
+  knob.saveIfWider();
 
   // Slider: 16 samples
   int s[16];
