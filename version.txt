@@ -1,2 +1,2 @@
-20.0 test 1
-Test: jam mode (improviser on Pad 12). Power-on always starts in normal mode, Pad 9 = CC
+21.0
+Jam mode (6 styles), fast plain knob, octaves from C1, CC mode with 4 pages, remembers the mode

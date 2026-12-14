@@ -12,16 +12,20 @@ This file is the hand-over between chats. Read it fully before doing anything.
 - **Talk before coding.** Explain the plan, the risk and the options, then wait for an OK before
   editing code or pushing. They have said: "I don't want to break what's working."
 - Ask before outward actions (push to `main`, releases).
+- **Jam mode has its own version numbers, like the firmware: every change is a new number.** A fix
+  or tweak bumps the decimal (Jam 3.0 → 3.1), a new feature the whole number (→ 4.0). The mp3
+  examples carry the number (`jam-3.0-neosoul-take.mp3`), and `jam-lab/README.md` keeps the list.
 
 ## Repo layout
 
 - `Noise/Noise.ino`: the firmware sketch (BLE MIDI, pads, knob, slider, modes, menu).
-- `Noise/jam.h`: jam mode v1 engine (in 20.0 test 1; musically rejected, see below).
+- `Noise/jam.h`: jam mode engine, Jam 7.0 (six styles), in Noise 21.0. Header-only; `JAM_LAB` adds lab hooks.
 - `Noise/ota_recovery.cpp`: wireless update mode. **FROZEN. Never edit it.** CI checks its sha256
   against `.github/ota_recovery.sha256`.
 - `version.txt`: line 1 is the version, line 2 is a plain-words description. Changing it triggers a build.
 - `README.md`: the user-facing manual and version table (keep it in plain words).
-- `jam-lab/` (only on branch `claude/jam-v2-lab`): the jam mode v2 test bench. See below.
+- `jam-lab/` (on the side branches `claude/jam-v2-lab` and `claude/hopeful-maxwell-glpe6t`, not on
+  `main`): the jam mode test bench. See below.
 - `archive/`: the original NMCode and a frozen Noise 14.2. `docs/`: one-time Mac USB flashing.
 
 ## Build, release and install
@@ -74,7 +78,7 @@ This file is the hand-over between chats. Read it fully before doing anything.
   - the guard grep finds nothing;
   - the sha256 of `ota_recovery.cpp` is unchanged.
 
-## Firmware facts (Noise 20.0 / 20.0 test 1)
+## Firmware facts (Noise 21.0)
 
 - **Hardware:** ESP32-WROOM-32 (FireBeetle), Bluedroid BLE MIDI, settings stored in NVS
   (Preferences). Slider on GPIO 36, knob on GPIO 39; blue LED on 14, green LED on 4. The knob is
@@ -83,8 +87,22 @@ This file is the hand-over between chats. Read it fully before doing anything.
   - row 1 = pads 1–4;
   - row 2 = pads 5–8;
   - row 3 = pads 9–12.
-- **Modes:** normal (notes), CC, chord mode 1 (free colours), chord mode 2 (fits a key), and jam
-  (test 1 only). The power-on pads and the 4-corner menu are documented in the README.
+- **Modes:** normal (notes), CC, chord mode 1 (free colours), chord mode 2 (fits a key), and jam.
+  The power-on pads and the 4-corner menu are documented in the README and in the sketch's header.
+- **Since 21.0:** power-on with nothing held = the mode used last (NVS "lmode"); Pad 9/10/11/12 at
+  power-on = CC/chord 1/chord 2/jam; calm green blinks show the mode (CC 1, chord 1 2, chord 2 3,
+  jam 4, normal none). Back to normal = choose the current mode's pad in the menu. No knob
+  calibration any more (old "rmin"/"rmax" keys are removed at boot).
+- **Knob since 21.0:** read as it is. 8 quick raw readings averaged, mapped straight onto 0..127
+  over the whole 0..4095; zones are plain quarters with a 24-step gap at each border (`struct Knob`).
+  No stored range, no end zones, no dead band, no prediction. The user asked for exactly this.
+- **Normal mode** lowest zone: Pad 1 = MIDI 24 (the user's app calls it C1).
+- **CC mode** since 21.0: the knob picks 4 pages (CC 101–112, 14–25, 26–37, 38–49; green on in pages
+  1 and 3) and sends nothing itself. Slider CC 100, pad held = CC 50 + pad + page×12.
+- **Local build note (2026-12-14):** the self-built universal-ctags writes prototypes without return
+  types and breaks the build. A ctags stand-in that prints nothing (`#!/bin/sh` + `exit 0`) works,
+  together with the forward declarations placed **after** the `#ifndef NMSVE_BUILD ... #endif` block.
+  esptool also needs `pip install pyserial`.
 - **MIDI clock from Koala or Drambo already works.** `onWrite` captures F8 ticks, FA Start
   (24 ticks per beat), the tempo estimate and beat phase. Jam mode v1 plays in time and blinks the
   green LED on the beat. With no clock it free-runs at 92 BPM.
@@ -132,7 +150,7 @@ This file is the hand-over between chats. Read it fully before doing anything.
 - **Conclusion:** the creep near the ends is most likely **hardware** (probably an RC filter on the
   knob). The case is sealed and the user will not open it. Bluetooth was ruled out. The user said:
   "as good as it can be, I won't be fiddling anymore." **Do not reopen knob tuning unless asked.**
-- **The result kept in 16.9, 16.11 and later:**
+- **The result kept in 16.9 to 20.0** (21.0 replaced the knob part, see Firmware facts):
   - pairing/bonding on (automatic reconnect, which the user likes);
   - no MTU or connection-parameter requests;
   - fast raw reads;
@@ -220,11 +238,11 @@ far"** holds every decision and the open questions. Read it first.
 
 | Control | Job |
 | --- | --- |
-| Pads 1–7 | The key's 7 chords; a press changes the chord instantly |
-| Pad 8 | Settings: hold it and turn the knob to choose the key (12 zones), or move the slider to choose the style (6 zones). A soft preview plays on each zone. A tap does nothing |
+| Pads 1–7 | The key's 7 chords. Hold a pad to play: that chord is where it starts, then it wanders by itself and comes back now and then (holding never locks it). Let go of all pads and it stops |
+| Pad 8 | Hold it and turn the knob to choose the key (12 zones), or move the slider to choose the style (6 zones); a soft preview plays on each zone. Taps = tap tempo when no clock comes in (90 BPM by default) |
 | Pads 9–12 | Moves: surprise chord, turnaround, walk-up, fill |
-| Knob | Fullness: plain chords, then richer colours, then moves and fills, then counter-melody, then lead |
-| Slider | Energy: loudness plus dynamic contrast, note length, busyness, laid back versus pushing |
+| Knob | The head, what it plays: linear → wild (5 steps) |
+| Slider | The hands, how it plays it: monotone → expressive |
 
 Styles (slider zones while pad 8 is held): neo-soul, gospel, soul, blues, jazz, funk. Neo-soul and
 funk come first.
@@ -250,14 +268,64 @@ The user listens to the mp3 examples and judges by ear. Keep the simple piano so
 - The knob and slider set a centre the player roams around.
 - Human detail throughout: strums and rolls, push and pull, swells, varied note lengths, blue notes.
 
-**Open questions to settle with the user before building:**
-1. Who chooses the chords? (A) the pads, or (B) a pad sets home and the player wanders and
-   reharmonises; the knob controls how adventurous it gets and the pads steer. B is recommended.
-2. Should the mood drift by itself? Yes is recommended.
+**Decided on 2026-12-13 (both "B"):**
+1. Chords: the pad you press is home; the player moves to other chords by itself along known
+   routes and comes back. How far it wanders follows the knob. Pads 9–12 keep their jobs.
+2. Mood: it drifts by itself (gentle, fixed amount) around the knob and slider.
+
+**Jam 3.0 (built 2026-12-13)** is in `jam-lab/jam3.h` on branch `claude/hopeful-maxwell-glpe6t`,
+with `perform3.cpp` (long takes), `variety.py` (top-note check) and four mp3 examples rendered for
+the user (not in the repo). `jam-lab/README.md` describes how it plays. Not confirmed with the user
+yet: a held chord pad keeps the player on that chord, and the player keeps playing after the pads
+are released (the clock stop would end it).
+
+**Jam 3.0 verdict: rejected** ("hitting the same note over and over, boring"). The concept changed:
+Jam 4.0 = a phrase book of hand-written pieces instead of calculated notes. `jam-lab/jam4_test1.py`
+is the first sketch (13 neo-soul pieces, one chord, 32 bars); see `jam-lab/README.md`.
+
+**Jam 4.0 test 1 verdict: rejected** ("always the same feel, the same notes, no real change …
+rethink the strategy"). The user also said: "The piano doesn't matter. It's the musicality that
+matters" (keep the plain test piano, `render2.py`). Lesson: in Jam 1–4 only small things varied;
+the big things (chord, register, loudness, texture, sections) stayed fixed, and I judged by
+numbers instead of by ear. The user can't name reference songs ("jazz, soul, funk, blues, 60s/70s
+or neo-soul, neo-jazz").
+
+**Jam 5.0 test 1** (`jam-lab/sketches5.py`): three one-minute pieces written by hand, one per
+direction, with big changes inside: A soul-jazz blues, B funk groove, C moving harmony. The mp3s
+were sent to the user (not in the repo).
+
+**Jam 5.0 test 1 verdict:** A and C "not good but OK enough", B not chosen.
+
+**Direction fixed on 2026-12-13 (the user's own words matter here):**
+- Jam mode is a generator that draws on a compendium of keys knowledge (jazz, gospel, blues, soul,
+  funk, neo-soul). It is **not** a phrase book or a set of hand-written parts played back in
+  different orders: "we're just moving into a sample player, which is not the intention".
+- The user records long takes and samples from them, so the hard requirement is that it never gets
+  repetitive. Smooth joins and a composed long form matter less.
+- **Knob = the head, what it plays: linear → wild** (chord paths, colours, tension, notes outside
+  the key, lines and lead, surprises). **Slider = the hands, how it plays it: monotone →
+  expressive** (loudness and contrast, accents and ghost notes, swells, sparse or busy rhythm, note
+  length, timing). High or low on the keyboard, texture and sections move by themselves.
+- Jam 3.0's knob never got wild and its slider was mostly soft → loud; both added "more notes".
+- The full concept is the **"Concept" tab** of the library doc
+  (https://claude.ai/artifact/Jn72Kwj3tgv2o4ChSZHEjk#e9efc535-f22e): idea and gain, target
+  checks, controls, the playbook on three levels (arc every 8–16 bars, phrase every 1–4 bars,
+  hands every note), a diagram, the plan, a research audit and the risks.
+- Details decided the same day: one MIDI channel; no sustain pedal; hold a pad to play, let go to
+  stop; tempo from the clock, else 90 BPM with tap tempo on pad 8.
+
+**Jam 6.0 (built 2026-12-13)** is in `jam-lab/jam6.py` (a Python prototype, port-friendly), with
+`perform6.py` (takes) and `repeat6.py` (repetition, top-note and rub checks). Three mp3s were
+sent to the user (not in the repo): a neo-soul tour and a soul-jazz tour through the four corners
+of knob and slider, and 10 minutes hands-off. The research gaps (form over minutes, the wild end,
+expression) were filled from my own knowledge, not new web research. Waiting for the user's verdict.
+
+**Jam 7.0 (2026-12-14)** = Jam 6.0 ported to C++ in `Noise/jam.h`, with six styles (neo-soul,
+gospel, soul, blues, jazz, funk) after more research into the library doc. Lab harness
+`jam-lab/perform7.cpp`; six mp3 tours were sent to the user. The user said "go build" and it was
+released as **Noise 21.0** on `main`, together with the plain knob, normal mode from C1, the CC pages
+and the remembered mode (the user approved all of it before going to bed).
 
 **Next steps:**
-1. Answer the open questions.
-2. Rewrite the design in the doc.
-3. Rebuild the engine in `jam-lab`.
-4. Make new mp3 examples and iterate by ear.
-5. Only then move the engine into the firmware as a new test version.
+1. Get the user's verdict on Noise 21.0 on the device: knob speed, C1, CC pages, jam mode by ear.
+2. Tune jam mode from what the ear says (as a new Jam number and a Noise fix version).
