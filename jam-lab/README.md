@@ -1,4 +1,4 @@
-# Jam mode v2: test lab
+# Jam mode: test lab
 
 This is a test bench for the jam-mode engine. It runs on a computer, not on the controller.
 Nothing in this folder is built into the firmware: the build workflow only watches `Noise/**`
@@ -18,9 +18,14 @@ their name, e.g. `jam-3.0-neosoul-take.mp3`.
 | Jam 4.0 test 1 | New concept, first sketch: a phrase book of 13 hand-written neo-soul pieces strung together on one chord, calm → building → peak → settling every 8 bars (`jam4_test1.py`). Rejected: "always the same feel, the same notes, no real change" |
 | Jam 5.0 test 1 | Strategy change: three hand-written one-minute pieces, one per direction, with big changes inside (sections, chords, key, high/low, loud/soft): A soul-jazz blues, B funk groove, C moving harmony (`sketches5.py`). The user picks the direction that sounds alive. Verdict: A and C "not good but OK enough", B not chosen |
 | Jam 6.0 | Back to a generator, built on the Concept tab of the library doc: it draws on a compendium of keys knowledge (chord paths, colours, voicings, comping rhythms, line rhythms and shapes, licks, endings, textures) on three levels: sections (texture, high/low, chord pace, build/calm/break), phrases (chord path from home and back, motif stated, varied, answered, recalled) and hands (voicing, rhythm, touch, timing). A freshness memory keeps a long take from repeating. Knob = the head (linear → wild), slider = the hands (monotone → expressive). Neo-soul and soul-jazz styles (`jam6.py`, Python for now) |
+| Jam 7.0 | Jam 6.0 moved to C++ and into the firmware (`Noise/jam.h`, released in Noise 21.0), with six styles: neo-soul, gospel, soul, blues, jazz, funk, each with its own chord paths, colours, comping rhythms, licks and feel. Pad 8 + knob = key, pad 8 + slider = style, taps on pad 8 = tap tempo. Checked with `perform7.cpp`: no 4 bars come back far apart in 10-minute takes, no hanging notes |
 
 ## Files
 
+- `perform7.cpp` drives Jam 7.0 (`../Noise/jam.h`) the way the firmware does: a 72-bar tour per
+  style through the corners of knob and slider, 10 minutes hands-off per style, and an edge test.
+  Build: `g++ -O2 -Wall -Wextra -Wshadow -DJAM_LAB -I../Noise perform7.cpp -o perform7`. Each take
+  writes a `.csv`, a `.log` and a `.chords` file; check them with `repeat6.py`, render with `render2.py`.
 - `jam6.py` is Jam 6.0, the player (Python for now, so the music can be tuned quickly; the tables
   and logic are kept simple so they can move to C++ on the controller).
 - `perform6.py` holds the Jam 6.0 takes: a tour through the four corners of knob and slider for
@@ -47,6 +52,12 @@ their name, e.g. `jam-3.0-neosoul-take.mp3`.
   through ffmpeg.
 
 ## Run
+
+Jam 7.0:
+
+```
+g++ -O2 -Wall -Wextra -Wshadow -DJAM_LAB -I../Noise perform7.cpp -o perform7 && ./perform7 out
+```
 
 Jam 6.0:
 

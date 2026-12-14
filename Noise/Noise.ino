@@ -5,11 +5,14 @@
  * =========================================================================================
  * PLAYING (one mode at a time; switching on starts in the mode used last)
  * NORMAL MODE
- * - 12 pads send notes. Knob = 4 zones (octaves 1-4). Green LED on in zones 1 and 3.
+ * - 12 pads send notes. Knob = 4 zones (octaves 1-4; lowest: Pad 1 = C1 = MIDI 24).
+ *   Green LED on in zones 1 and 3.
  * - Slider = velocity for all pads and CC 100. While a pad is held: CC 50 + pad + zone*12.
- * CC MODE (green LED steadily on)
- * - Pads = CC 101-112, momentary (127 on press, 0 on release).
- * - Slider = CC 100 (while a pad is held: CC 50 + pad). Knob = CC 113.
+ * CC MODE
+ * - Pads = CCs, momentary (127 on press, 0 on release), in 4 pages chosen with the knob:
+ *   page 1 = CC 101-112, page 2 = CC 14-25, page 3 = CC 26-37, page 4 = CC 38-49.
+ *   Green LED on in pages 1 and 3. The knob sends nothing itself.
+ * - Slider = CC 100 (while a pad is held: CC 50 + pad + page*12).
  * CHORD MODE 1 "free colors" (green LED off)
  * - Pad = root note (C..B). Slider = 8 chord colors. Knob = 4 voicings.
  * CHORD MODE 2 "always fits" (green LED off)
@@ -33,8 +36,9 @@
  *   (Pad 1 = C ... Pad 12 = B; no press keeps the last key)
  * - At every power-on, green blinks calmly to show the mode: CC 1, chord 1 2, chord 2 3, jam 4
  *   times; normal mode no blinks.
- * - Pad 9 + Pad 12 = knob calibration (15 s) · Pad 1 + Pad 4 (2 s) = update mode (ota_recovery.cpp)
- * - Mode, channel, key, jam style and knob/slider ranges are stored and survive power-off and updates.
+ * - Pad 1 + Pad 4 (2 s) = update mode (ota_recovery.cpp)
+ * - Mode, channel, key, jam style and the slider range are stored and survive power-off and updates.
+ * - The knob is read as it is (no calibration, no stored range).
  *
  * MENU (hold the 4 corner pads for 3 s while connected; all notes off first)
  * - Pad 1-8 = channel · Pad 9 = CC · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = jam
@@ -63,7 +67,7 @@
 #endif
 
 // --- TUNING ---
-const uint8_t SEND_INTERVAL = 12;        // knob / slider CC at most every 12 ms
+const uint8_t SEND_INTERVAL = 12;        // slider CC at most every 12 ms
 const uint8_t PAD_DEBOUNCE_MS = 6;       
 
 #define SERVICE_UUID "03b80e5a-ede8-4b33-a751-6ce34ec4c700"
@@ -87,9 +91,8 @@ bool isChordMode() { return mode == MODE_CHORD1 || mode == MODE_CHORD2; }
 uint8_t nON, nOFF, sCC;
 volatile bool connected = false;      // set by the Bluetooth task, read by loop()
 
-uint8_t lastKnobValue = 255;
-unsigned long lastKnobSend = 0;
-uint8_t currentZone = 0;
+uint8_t currentZone = 0;              // knob zone 0..3: octave (normal mode) or CC page (CC mode)
+const uint8_t CC_PAGE[4] = { 101, 14, 26, 38 };   // CC mode: first CC of each page (Pads 1-12 add 0-11)
 uint8_t globalVel = 100;
 
 uint8_t padState[NUM_PADS] = { 0 };
@@ -132,7 +135,7 @@ int trimmedMean(int *s, int n) {
   return (int)(sum / (b - a));
 }
 
-// A "fader" (knob or slider): raw reading 0..4095 -> position -> value 0..127.
+// The slider: raw reading 0..4095 -> position -> value 0..127.
 // "Dead band" follower: the value follows at once (no catching up);
 // tiny jitter inside the dead band is ignored. The range learns itself and is stored.
 const float FADER_DEADBAND = 14.0f;     // in ADC steps; small = reactive (a little jitter is OK)
@@ -194,8 +197,25 @@ struct Fader {
   }
 };
 
-// Knob: 0 / 127 reached 5% before each end (the knob creeps at its ends)
-Fader knob("rmin", "rmax", 0.05f, 0.05f);
+// Knob: read as it is. A few quick readings averaged, mapped straight onto 0..127 over the whole
+// reading (0..4095). No learned range, no end zones, no dead band, no smoothing over time.
+// Its 4 zones (octaves, CC pages, voicings) are plain quarters of the turn, with a tiny gap at
+// each border so a knob resting right on a border does not flip back and forth.
+const int KNOB_ZONE_GAP = 24;           // ADC steps (0.6% of the turn)
+struct Knob {
+  int raw = 0;                          // 0..4095
+  uint8_t midi = 0;                     // 0..127
+  uint8_t zone = 0;                     // 0..3
+  void update(int r) {
+    raw = r;
+    midi = (uint8_t)((r * 127L + 2047) / 4095);
+    // Stay in the current quarter while the reading is inside it (or within the tiny gap
+    // past its borders); otherwise take the quarter the reading is in.
+    if (r < zone * 1024 - KNOB_ZONE_GAP || r >= (zone + 1) * 1024 + KNOB_ZONE_GAP)
+      zone = (uint8_t)(r >> 10);
+  }
+};
+Knob knob;
 // Slider: small 3% end zones
 Fader slider("smin", "smax", 0.03f, 0.03f);
 uint8_t lastSliderValue = 255;
@@ -662,27 +682,6 @@ void chooseKeyAtStart() {
   digitalWrite(LED_GREEN, LOW);
 }
 
-void runCalibration() {
-  // Spike-free readings (trimmed mean), raw ADC steps
-  int tMin = 10000, tMax = 0;
-  int s[16];
-  unsigned long start = millis();
-  while (millis() - start < 15000) {
-    esp_task_wdt_reset();
-    digitalWrite(LED_BLUE, (millis() / 50) % 2);
-    for (int i = 0; i < 16; i++) { s[i] = analogRead(PIN_ROTARY); delayMicroseconds(100); }
-    int v = trimmedMean(s, 16);
-    if (v < tMin) tMin = v;
-    if (v > tMax) tMax = v;
-    delay(5);
-  }
-  int m = (tMax - tMin) / 66;  // 1.5% inward at both ends
-  knob.setRange(tMin + m, tMax - m);
-  knob.store();
-  knob.pos = -1.0f;
-  digitalWrite(LED_BLUE, LOW);
-}
-
 void setup() {
   delay(500);
   setCpuFrequencyMhz(240);  // full speed: fastest knob response
@@ -708,9 +707,7 @@ void setup() {
   mode = prefs.getUChar("lmode", MODE_NORMAL);
   if (mode > MODE_JAM) mode = MODE_NORMAL;
   int8_t pick = -1;
-  if (readPad(8) == HIGH && readPad(11) == HIGH) {
-    runCalibration();                           // Pad 9 + Pad 12 = knob calibration
-  } else if (readPad(8) == HIGH) pick = MODE_CC;
+  if (readPad(8) == HIGH) pick = MODE_CC;
   else if (readPad(9) == HIGH) pick = MODE_CHORD1;
   else if (readPad(10) == HIGH) pick = MODE_CHORD2;
   else if (readPad(11) == HIGH) pick = MODE_JAM;
@@ -725,7 +722,7 @@ void setup() {
     digitalWrite(LED_GREEN, HIGH); delay(200); digitalWrite(LED_GREEN, LOW); delay(350);
   }
   if (pick == MODE_CHORD2) chooseKeyAtStart();  // chord 2 picked now: choose the key
-  if (pick < 0 && readPad(8) == LOW && readPad(11) == LOW) {
+  if (pick < 0) {
     for (uint8_t i = 0; i < 8; i++) {
       if (readPad(i) == HIGH) {
         midiCh = i + 1;
@@ -735,12 +732,11 @@ void setup() {
     }
   }
 
-  // Remove knob settings left over from older versions (other scales, unused)
-  const char *oldKeys[] = { "min", "max", "kmin", "kmax", "vmin", "vmax", "z4cc", "ccmode", "mode" };
+  // Remove settings left over from older versions (old knob ranges and modes, unused)
+  const char *oldKeys[] = { "min", "max", "kmin", "kmax", "vmin", "vmax", "rmin", "rmax", "z4cc", "ccmode", "mode" };
   for (const char *k : oldKeys) if (prefs.isKey(k)) prefs.remove(k);
 
   midiCh = prefs.getUChar("ch", 1);
-  knob.load();
   slider.load();
 
   nON = 0x90 + (midiCh - 1);
@@ -860,12 +856,13 @@ void handleButtons() {
         padOffStat[i] = 0;
         playChord(i);
       } else if (mode == MODE_CC) {
-        // CC mode: momentary CC 101-112 (127 now, 0 on release)
-        padOffStat[i] = sCC; padOffNote[i] = 101 + i;
-        sendMidi(sCC, 101 + i, 127);
+        // CC mode: momentary CC (127 now, 0 on release), 4 pages of 12 chosen by the knob
+        padOffStat[i] = sCC; padOffNote[i] = CC_PAGE[currentZone & 3] + i;
+        sendMidi(sCC, padOffNote[i], 127);
       } else {
         // Velocity = current slider value
-        padOffStat[i] = nOFF; padOffNote[i] = 36 + (currentZone * 12) + i;
+        // Lowest octave: Pad 1 = MIDI 24 (C1); each knob zone one octave higher
+        padOffStat[i] = nOFF; padOffNote[i] = 24 + (currentZone * 12) + i;
         sendMidi(nON, padOffNote[i], globalVel);
       }
       padState[i] = HIGH;
@@ -876,18 +873,16 @@ void handleButtons() {
 }
 
 void handleRotary() {
-  // Knob: 32 samples, pads checked between blocks (low pad latency)
-  int samples[32];
-  int n = 0;
+  // Knob: 8 quick readings, plain average (pads checked in between: low pad latency)
+  long sum = 0;
   for (int block = 0; block < 4; block++) {
-    for (int i = 0; i < 8; i++) {
-      samples[n++] = analogRead(PIN_ROTARY);  // fast raw read
+    for (int i = 0; i < 2; i++) {
+      sum += analogRead(PIN_ROTARY);
       delayMicroseconds(20);
     }
     handleButtons();
   }
-  knob.update(trimmedMean(samples, n));
-  if (knob.midi == lastKnobValue) knob.saveIfWider();   // only while it rests
+  knob.update((int)(sum / 8));
 
   // Slider: 16 samples
   int s[16];
@@ -899,7 +894,7 @@ void handleRotary() {
     // Jam mode: knob = the head, slider = the hands (pad 8 held: key and style). Nothing is sent.
     jamControls();
     digitalWrite(LED_GREEN, jamSetHeld ? HIGH : jamBeatLed);
-    lastKnobValue = knob.midi; lastSliderValue = slider.midi;
+    lastSliderValue = slider.midi;
     return;
   }
 
@@ -907,26 +902,14 @@ void handleRotary() {
     // Chord modes: slider = color / richness, knob = voicing. Nothing is sent.
     digitalWrite(LED_GREEN, LOW);
     colorZone = zoneOf(slider.midi, mode == MODE_CHORD1 ? 8 : 5, colorZone);
-    voicingZone = zoneOf(knob.midi, 4, voicingZone);
-    lastKnobValue = knob.midi; lastSliderValue = slider.midi;
+    voicingZone = knob.zone;
+    lastSliderValue = slider.midi;
     return;
   }
 
-  if (mode == MODE_CC) {
-    // CC mode: no octaves, green steadily on, knob = CC 113
-    currentZone = 0;
-    digitalWrite(LED_GREEN, HIGH);
-    if (knob.midi != lastKnobValue && millis() - lastKnobSend > SEND_INTERVAL) {
-      sendMidi(sCC, 113, knob.midi);
-      lastKnobValue = knob.midi; lastKnobSend = millis();
-    }
-  } else {
-    // Normal mode: knob = octave (4 zones, a little overlap so it never flickers)
-    uint8_t m = knob.midi;
-    currentZone = zoneOf(m, 4, currentZone);
-    digitalWrite(LED_GREEN, (currentZone == 0 || currentZone == 2));
-    lastKnobValue = m;
-  }
+  // Normal mode: knob = octave. CC mode: knob = page. Green LED on in zones 1 and 3.
+  currentZone = knob.zone;
+  digitalWrite(LED_GREEN, (currentZone == 0 || currentZone == 2));
 
   // Slider = velocity and CC 100 (while a pad is held: that pad's own CC)
   uint8_t v = slider.midi;
@@ -955,7 +938,7 @@ void setMode(uint8_t m) {
   jamStop();
   mode = m;
   prefs.putUChar("lmode", mode);                // remembered for the next power-on
-  lastSliderValue = 255; lastKnobValue = 255;  // send current positions right away
+  lastSliderValue = 255;                        // send the slider position right away
 }
 
 void handleMenuMode() {

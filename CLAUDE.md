@@ -19,7 +19,7 @@ This file is the hand-over between chats. Read it fully before doing anything.
 ## Repo layout
 
 - `Noise/Noise.ino`: the firmware sketch (BLE MIDI, pads, knob, slider, modes, menu).
-- `Noise/jam.h`: jam mode v1 engine (in 20.0 test 1; musically rejected, see below).
+- `Noise/jam.h`: jam mode engine, Jam 7.0 (six styles), in Noise 21.0. Header-only; `JAM_LAB` adds lab hooks.
 - `Noise/ota_recovery.cpp`: wireless update mode. **FROZEN. Never edit it.** CI checks its sha256
   against `.github/ota_recovery.sha256`.
 - `version.txt`: line 1 is the version, line 2 is a plain-words description. Changing it triggers a build.
@@ -78,7 +78,7 @@ This file is the hand-over between chats. Read it fully before doing anything.
   - the guard grep finds nothing;
   - the sha256 of `ota_recovery.cpp` is unchanged.
 
-## Firmware facts (Noise 20.0 / 20.0 test 1)
+## Firmware facts (Noise 21.0)
 
 - **Hardware:** ESP32-WROOM-32 (FireBeetle), Bluedroid BLE MIDI, settings stored in NVS
   (Preferences). Slider on GPIO 36, knob on GPIO 39; blue LED on 14, green LED on 4. The knob is
@@ -87,8 +87,22 @@ This file is the hand-over between chats. Read it fully before doing anything.
   - row 1 = pads 1–4;
   - row 2 = pads 5–8;
   - row 3 = pads 9–12.
-- **Modes:** normal (notes), CC, chord mode 1 (free colours), chord mode 2 (fits a key), and jam
-  (test 1 only). The power-on pads and the 4-corner menu are documented in the README.
+- **Modes:** normal (notes), CC, chord mode 1 (free colours), chord mode 2 (fits a key), and jam.
+  The power-on pads and the 4-corner menu are documented in the README and in the sketch's header.
+- **Since 21.0:** power-on with nothing held = the mode used last (NVS "lmode"); Pad 9/10/11/12 at
+  power-on = CC/chord 1/chord 2/jam; calm green blinks show the mode (CC 1, chord 1 2, chord 2 3,
+  jam 4, normal none). Back to normal = choose the current mode's pad in the menu. No knob
+  calibration any more (old "rmin"/"rmax" keys are removed at boot).
+- **Knob since 21.0:** read as it is. 8 quick raw readings averaged, mapped straight onto 0..127
+  over the whole 0..4095; zones are plain quarters with a 24-step gap at each border (`struct Knob`).
+  No stored range, no end zones, no dead band, no prediction. The user asked for exactly this.
+- **Normal mode** lowest zone: Pad 1 = MIDI 24 (the user's app calls it C1).
+- **CC mode** since 21.0: the knob picks 4 pages (CC 101–112, 14–25, 26–37, 38–49; green on in pages
+  1 and 3) and sends nothing itself. Slider CC 100, pad held = CC 50 + pad + page×12.
+- **Local build note (2026-12-14):** the self-built universal-ctags writes prototypes without return
+  types and breaks the build. A ctags stand-in that prints nothing (`#!/bin/sh` + `exit 0`) works,
+  together with the forward declarations placed **after** the `#ifndef NMSVE_BUILD ... #endif` block.
+  esptool also needs `pip install pyserial`.
 - **MIDI clock from Koala or Drambo already works.** `onWrite` captures F8 ticks, FA Start
   (24 ticks per beat), the tempo estimate and beat phase. Jam mode v1 plays in time and blinks the
   green LED on the beat. With no clock it free-runs at 92 BPM.
@@ -136,7 +150,7 @@ This file is the hand-over between chats. Read it fully before doing anything.
 - **Conclusion:** the creep near the ends is most likely **hardware** (probably an RC filter on the
   knob). The case is sealed and the user will not open it. Bluetooth was ruled out. The user said:
   "as good as it can be, I won't be fiddling anymore." **Do not reopen knob tuning unless asked.**
-- **The result kept in 16.9, 16.11 and later:**
+- **The result kept in 16.9 to 20.0** (21.0 replaced the knob part, see Firmware facts):
   - pairing/bonding on (automatic reconnect, which the user likes);
   - no MTU or connection-parameter requests;
   - fast raw reads;
@@ -306,9 +320,12 @@ sent to the user (not in the repo): a neo-soul tour and a soul-jazz tour through
 of knob and slider, and 10 minutes hands-off. The research gaps (form over minutes, the wild end,
 expression) were filled from my own knowledge, not new web research. Waiting for the user's verdict.
 
+**Jam 7.0 (2026-12-14)** = Jam 6.0 ported to C++ in `Noise/jam.h`, with six styles (neo-soul,
+gospel, soul, blues, jazz, funk) after more research into the library doc. Lab harness
+`jam-lab/perform7.cpp`; six mp3 tours were sent to the user. The user said "go build" and it was
+released as **Noise 21.0** on `main`, together with the plain knob, normal mode from C1, the CC pages
+and the remembered mode (the user approved all of it before going to bed).
+
 **Next steps:**
-1. Get the user's verdict on Jam 6.0 by ear; tune from it (the user does not need to read the
-   Concept tab).
-2. Deepen the compendium where the ear says it is thin (more styles: gospel, blues, funk, jazz).
-3. Only then move the engine into the firmware as a new test version (C++ port, then a Noise
-   test release after an OK).
+1. Get the user's verdict on Noise 21.0 on the device: knob speed, C1, CC pages, jam mode by ear.
+2. Tune jam mode from what the ear says (as a new Jam number and a Noise fix version).

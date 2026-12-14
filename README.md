@@ -48,7 +48,8 @@ Simple updates (no rollback) + version over Bluetooth
 | Noise 18.0 | CC mode: pads CC 101–112 (momentary), slider CC 113, knob CC 100 (+ pad = CC 50–61). Replaces Z4CC |
 | Noise 19.0 | Slider and knob swapped: slider = velocity + CC 100 (+ pad = pad CC), knob = octave (CC 113 in CC mode) |
 | Noise 20.0 | Two chord modes: chord mode 1 (free neo-soul colors) and chord mode 2 (always fits a key). New power-on and menu pads |
-| Noise 20.0 test 1 | Test: jam mode (an improviser on Pad 12). Switching on always starts in normal mode; Pad 9 = CC. See "Test: jam mode" below |
+| Noise 20.0 test 1 | Test: jam mode (an improviser on Pad 12). Switching on always starts in normal mode; Pad 9 = CC |
+| Noise 21.0 | Jam mode (Jam 7.0, six styles). Knob read plainly and fast, no calibration. Normal mode starts at C1. CC mode has 4 pages. Remembers the mode |
 
 **Which version is on the controller?**
 - In update mode, the page at `http://192.168.4.1` says "Running now: Noise …".
@@ -91,13 +92,22 @@ and upload it the same way.
 ## Controls
 
 **Normal mode**
-- **Pads:** notes. **Knob:** 4 zones = octaves 1–4 (green LED on in zones 1 and 3).
+- **Pads:** notes. **Knob:** 4 zones = 4 octaves. Lowest zone: Pad 1 = C1 (MIDI note 24); each zone one octave higher.
+  Green LED on in zones 1 and 3.
 - **Slider:** CC 100 and velocity; while a pad is held, CC 50 + pad + zone × 12 for that pad.
 
-**CC mode** (green LED steadily on)
-- **Pads:** CC 101–112, momentary (127 on press, 0 on release).
-- **Slider:** CC 100; while a pad is held, CC 50–61 for that pad.
-- **Knob:** CC 113.
+**CC mode**
+- **Pads:** CCs, momentary (127 on press, 0 on release), in **4 pages** chosen with the knob:
+
+  | Knob zone | Pads 1–12 send | Green LED |
+  |---|---|---|
+  | 1 (left) | CC 101–112 | on |
+  | 2 | CC 14–25 | off |
+  | 3 | CC 26–37 | on |
+  | 4 (right) | CC 38–49 | off |
+
+- **Slider:** CC 100; while a pad is held, CC 50 + pad + zone × 12 for that pad.
+- The knob itself sends no CC (it only picks the page).
 
 **Chord mode 1 – free colors** (green LED off)
 - **Pads:** one chord each, root C to B (Pad 1 = C, Pad 12 = B), velocity 100.
@@ -110,41 +120,43 @@ and upload it the same way.
 - **Knob:** the same 4 voicings.
 - Slider and knob send no MIDI in the chord modes.
 
+**Jam mode** (Jam 7.0) – a keys player that improvises with you
+- **Pads 1–7:** the 7 chords of your key. **Hold one to play:** the player starts on that chord, wanders off along
+  well-known chord paths and comes back to it. Hold another and that one becomes home. **Let go of all pads: it stops.**
+- **Knob = what it plays** (the head): left = simple and plain, right = wild (richer chords, more tension,
+  notes outside the key, runs and lead lines, surprises).
+- **Slider = how it plays** (the hands): bottom = even and steady, top = expressive (loud and soft, accents,
+  ghost notes, swells, busier rhythm, looser timing).
+- **Pad 8 held:** the knob chooses the **key** (12 zones, C to B) and the slider the **style** (6 zones, bottom to top:
+  neo-soul · gospel · soul · blues · jazz · funk). Each change plays a soft preview. Both are remembered.
+  After you let go of Pad 8, knob and slider only take over again once you move them.
+- **Pads 9–12:** moves – surprise chord · turnaround · walk-up · fill.
+- **Tempo:** it follows the app's MIDI clock. Without a clock it plays at 90 BPM; tap Pad 8 a few times to set your own.
+- Green LED blinks on the beat while it plays. Slider and knob send no MIDI. One MIDI channel, no sustain pedal.
+- High or low on the keyboard, texture and sections change by themselves, so long takes keep moving.
+- The engine is in [`Noise/jam.h`](Noise/jam.h).
+
 **All modes**
-- MIDI channel 1–8 works in all modes. The knob and slider learn their range by themselves and remember it.
-- **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = normal mode (green blinks 1×) ·
-  Pad 10 = chord mode 1 (2×) · Pad 11 = chord mode 2 with the last key (3×) · Pad 12 = CC mode (4×) ·
-  Pad 9 + Pad 12 = knob calibration (15 s, optional) · **Pad 1 + Pad 4 (2 s) = update mode**
-- **Hold 4 corners for 3 s:** menu (all notes off, then Pad 1–8 = channel, Pad 9 = normal, Pad 10 = chord mode 1,
-  Pad 11 = chord mode 2, Pad 12 = CC mode).
+- MIDI channel 1–8 works in all modes.
+- **The knob is read as it is:** plain quarters of the turn, no calibration, nothing to learn. The slider learns its
+  range by itself and remembers it.
+- **Switching on with nothing held = the mode you used last.** Green blinks calmly to show it: CC mode 1×,
+  chord mode 1 2×, chord mode 2 3×, jam mode 4×, normal mode no blinks.
+- **Hold on power-on:** Pad 1–8 = MIDI channel 1–8 · Pad 9 = CC mode · Pad 10 = chord mode 1 ·
+  Pad 11 = chord mode 2 (then green blinks fast: within 3 s press the key's pad, Pad 1 = C … Pad 12 = B; nothing = last key) ·
+  Pad 12 = jam mode · **Pad 1 + Pad 4 (2 s) = update mode**
+- **Hold 4 corners for 3 s:** menu (all notes off, then Pad 1–8 = channel, Pad 9 = CC mode, Pad 10 = chord mode 1,
+  Pad 11 = chord mode 2, Pad 12 = jam mode). **Choosing the mode you are already in = back to normal mode.**
 - **Choosing the key (chord mode 2):** in the menu press Pad 11. Green blinks fast: within 3 s press the pad of the
   key you want (Pad 1 = C … Pad 12 = B). Do nothing and the key stays as it was. Pick Pad 11 again any time to change the key.
+  Chord mode 2 and jam mode share the same key.
 - All settings are stored and survive power-off and updates.
-
-## Test: jam mode (Noise 20.0 test 1)
-
-Only in the test version. Everything else plays exactly as in 20.0, except how modes are chosen:
-
-- **Switching on with nothing held = normal mode, every time** (the mode is no longer remembered).
-- **Hold on power-on:** Pad 9 = CC mode (green 1×) · Pad 10 = chord mode 1 (2×) · Pad 11 = chord mode 2 (3×) ·
-  Pad 12 = **jam mode** (4×). Chord mode 2 and jam mode then blink fast for 3 s: tap the key's pad
-  (Pad 1 = C … Pad 12 = B), or nothing to keep the last key. Channel, calibration and update mode as before.
-- **Menu:** Pad 9 = CC · Pad 10 = chord 1 · Pad 11 = chord 2 · Pad 12 = jam. Choosing the mode you are already in = back to normal.
-
-**Jam mode**
-- **Hold pads:** it improvises from those notes, in your key, in time with the app (it follows the app's MIDI clock;
-  without one it plays at 92 BPM). **Let go:** it stops. Change the pads and it follows, finding a musical way to the new chord.
-- **Knob = adventure.** Left: calm, simple, even loudness, tidy timing, repeats its idea. Right: bold and jazzy —
-  passing notes, blue notes, turnarounds (two-five, back door, passing chords), soul runs, big dynamics, loose swing.
-- **Slider = speed**, from slow and sparse to fast and packed.
-- Green LED blinks on the beat while it plays. Slider and knob send no MIDI.
-- The engine is in [`Noise/jam.h`](Noise/jam.h).
 
 ## Technical facts
 
 - ESP32 Arduino core 2.0.17, ESP32 Dev Module, CPU 80 MHz, flash DIO 80 MHz.
 - Partition scheme: Minimal SPIFFS (two 1.9 MB app slots, needed for wireless updates).
 - Update mode lives in `Noise/ota_recovery.cpp`, through the core hook `initVariant()` (runs before `setup()`).
-- `Noise.ino` is the Noise 14.2 code; the only change is that the Bluetooth Device Information field
-  (Model Number, 0x2A24) now reports the version name instead of "v14.2-REFINED".
+- `Noise.ino` grew out of the Noise 14.2 code. The Bluetooth Device Information field
+  (Model Number, 0x2A24) reports the version name.
 - Originally based on [thisisnoiseinc/NMCode](https://github.com/thisisnoiseinc/NMCode) and neilbags' BLE MIDI example.
