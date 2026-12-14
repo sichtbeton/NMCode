@@ -147,9 +147,12 @@ This file is the hand-over between chats. Read it fully before doing anything.
   | 16.8 test 2 | Bluetooth set up like the original (no pairing, no MTU or connection requests): felt best, still crept at the ends |
   | 16.10 | factory ADC calibration (esp_adc_cal): "the worst: smeary, sticky, jumpy" |
 
-- **Conclusion:** the creep near the ends is most likely **hardware** (probably an RC filter on the
-  knob). The case is sealed and the user will not open it. Bluetooth was ruled out. The user said:
-  "as good as it can be, I won't be fiddling anymore." **Do not reopen knob tuning unless asked.**
+- **Conclusion then:** I guessed the creep near the ends was **hardware** (an RC filter). That was a
+  guess, not a fact: nobody has seen the board (the case is sealed), and on 2026-12-13 the user
+  rejected such claims ("you don't know what's on the board"). Never state hardware causes as fact.
+  Bluetooth was ruled out. In 16.11 the user said "as good as it can be, I won't be fiddling anymore";
+  in 21.0 they asked for a plain, fast reading instead.
+  **Do not reopen knob tuning unless asked.**
 - **The result kept in 16.9 to 20.0** (21.0 replaced the knob part, see Firmware facts):
   - pairing/bonding on (automatic reconnect, which the user likes);
   - no MTU or connection-parameter requests;
